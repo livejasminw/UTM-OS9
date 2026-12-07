@@ -839,6 +839,10 @@ import Virtualization // for getting network interfaces
             #if os(iOS) || os(visionOS)
             f("-audio")
             f("none")
+            // iOS has no CoreAudio backend: route the built-in screamer to the
+            // SPICE audio channel the app plays, otherwise it plays into "none"
+            f("-global")
+            f("screamer.audiodev=audio0")
             #else
             // force CoreAudio backend for mac99 which only supports 44100 Hz
             f("-audio")

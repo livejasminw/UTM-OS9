@@ -1,0 +1,101 @@
+name: OS9 iPhone build
+# Builds only the iPhone app (UTM SE engine, no JIT needed) as an unsigned/fakesigned IPA
+# that can be installed with SideStore or AltStore.
+on:
+  push:
+    branches: [ 'main' ]
+    paths-ignore: [ '**.md', 'LICENSE' ]
+  workflow_dispatch:
+    inputs:
+      rebuild_sysroot:
+        description: 'Force rebuild of the dependencies (QEMU etc.)?'
+        required: true
+        default: 'false'
+
+concurrency:
+  group: os9-ios-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  BUILD_XCODE_PATH: /Applications/Xcode.app
+  RUNNER_IMAGE: macos-26
+  PLATFORM: ios-tci
+  ARCH: arm64
+  SEGMENT_DOWNLOAD_TIMEOUT_MINS: 60
+
+jobs:
+  sysroot:
+    name: Build dependencies (QEMU, ios-tci)
+    runs-on: macos-26
+    timeout-minutes: 360
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - name: Setup Xcode
+        run: |
+          [[ "$(xcode-select -p)" == "$BUILD_XCODE_PATH"* ]] || sudo xcode-select -s "$BUILD_XCODE_PATH"
+      - name: Check cache
+        id: cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ./sysroot-${{ env.PLATFORM }}-${{ env.ARCH }}
+          key: ${{ env.PLATFORM }}-${{ env.ARCH }}-${{ hashFiles('scripts/build_dependencies.sh', 'scripts/fixup.sh') }}-${{ hashFiles('patches/**') }}
+          restore-keys: ${{ env.PLATFORM }}-${{ env.ARCH }}-${{ hashFiles('scripts/build_dependencies.sh', 'scripts/fixup.sh') }}-${{ hashFiles('patches/**') }}
+          lookup-only: true
+      - name: Install requirements
+        if: steps.cache.outputs.cache-matched-key == '' || github.event.inputs.rebuild_sysroot == 'true'
+        run: |
+          echo "/usr/local/opt/bison/bin:/opt/homebrew/opt/bison/bin" >> $GITHUB_PATH
+          brew uninstall cmake || true
+          brew install bison pkg-config gettext glib-utils libgpg-error nasm make meson cmake
+          brew install llvm spirv-llvm-translator libxcb libxrandr
+          pip3 install --break-system-packages --user six pyparsing pyyaml setuptools distlib mako
+          rm -f /usr/local/lib/pkgconfig/*.pc
+      - name: Build dependencies
+        if: steps.cache.outputs.cache-matched-key == '' || github.event.inputs.rebuild_sysroot == 'true'
+        run: |
+          export PATH="/opt/homebrew/opt/bison/bin:/usr/local/opt/bison/bin:$PATH"
+          ./scripts/build_dependencies.sh -p "$PLATFORM" -a "$ARCH"
+        env:
+          NCPU: '1' # TCI build runs out of memory with more jobs
+      - name: Save cache
+        if: steps.cache.outputs.cache-matched-key == '' || github.event.inputs.rebuild_sysroot == 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ./sysroot-${{ env.PLATFORM }}-${{ env.ARCH }}
+          key: ${{ env.PLATFORM }}-${{ env.ARCH }}-${{ hashFiles('scripts/build_dependencies.sh', 'scripts/fixup.sh') }}-${{ hashFiles('patches/**') }}-${{ github.run_id }}
+          upload-chunk-size: 1048576
+
+  app:
+    name: Build app and package IPA
+    runs-on: macos-26
+    needs: sysroot
+    timeout-minutes: 120
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - name: Restore dependencies
+        uses: actions/cache/restore@v4
+        with:
+          path: ./sysroot-${{ env.PLATFORM }}-${{ env.ARCH }}
+          key: ${{ env.PLATFORM }}-${{ env.ARCH }}-${{ hashFiles('scripts/build_dependencies.sh', 'scripts/fixup.sh') }}-${{ hashFiles('patches/**') }}
+          restore-keys: ${{ env.PLATFORM }}-${{ env.ARCH }}-${{ hashFiles('scripts/build_dependencies.sh', 'scripts/fixup.sh') }}-${{ hashFiles('patches/**') }}
+          fail-on-cache-miss: true
+      - name: Setup Xcode
+        run: |
+          [[ "$(xcode-select -p)" == "$BUILD_XCODE_PATH"* ]] || sudo xcode-select -s "$BUILD_XCODE_PATH"
+      - name: Build app
+        run: ./scripts/build_utm.sh -k iphoneos -s iOS-SE -a "$ARCH" -o UTM
+      - name: Install ldid
+        run: brew install ldid
+      - name: Package IPA (fakesigned)
+        run: ./scripts/package.sh ipa-se UTM.xcarchive .
+      - name: Upload IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: UTM-OS9-SE-ipa
+          path: UTM SE.ipa

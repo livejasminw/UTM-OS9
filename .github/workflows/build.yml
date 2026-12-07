@@ -1,16 +1,7 @@
 name: Build
 on:
-  push:
-    branches:
-      - 'main'
-    tags-ignore:
-      - '**'
-    paths-ignore:
-      - 'LICENSE'
-      - '**.md'
-  pull_request:
-  release:
-    types: [created]
+  # UTM-OS9 fork: the full multi-platform build only runs on demand;
+  # os9-ios.yml builds the iPhone app on every push.
   workflow_dispatch:
     inputs:
       test_release:
