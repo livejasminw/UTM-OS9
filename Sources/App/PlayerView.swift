@@ -38,7 +38,7 @@ struct PlayerView: View {
                 } else {
                     portraitLayout(geo.size)
                 }
-                topBar
+                topBar(landscape: landscape)
                 if let notice = session.notice {
                     noticeView(notice)
                 }
@@ -104,97 +104,118 @@ struct PlayerView: View {
         }
     }
 
+    /// The game fills the screen; the buttons sit on top of it at the sides, see-through.
     private func landscapeLayout(_ size: CGSize) -> some View {
-        let side = max(120, (size.width - size.height * aspect) / 2)
-        return HStack(spacing: 0) {
-            ControlPad(part: .left, showsShoulders: session.isGBA) { keys in
-                merger?.set(keys, for: .left)
-            }
-            .frame(width: side)
+        let side = min(max(size.width * 0.2, 150), 260)
+        return ZStack {
             GameScreen(session: session)
                 .aspectRatio(aspect, contentMode: .fit)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-            ControlPad(part: .right, showsShoulders: session.isGBA) { keys in
-                merger?.set(keys, for: .right)
+                .ignoresSafeArea()
+            HStack(spacing: 0) {
+                ControlPad(part: .left, showsShoulders: session.isGBA) { keys in
+                    merger?.set(keys, for: .left)
+                }
+                .frame(width: side)
+                Spacer(minLength: 0)
+                ControlPad(part: .right, showsShoulders: session.isGBA) { keys in
+                    merger?.set(keys, for: .right)
+                }
+                .frame(width: side)
             }
-            .frame(width: side)
         }
     }
 
-    private var topBar: some View {
-        HStack {
-            Menu {
-                if session.isEReader {
-                    Button {
-                        session.paused = true
-                        showingCards = true
-                    } label: {
-                        Label("Insert e-Reader Card", systemImage: "rectangle.and.hand.point.up.left")
+    /// In landscape only the menu button shows, at the top centre, so the game gets the whole screen.
+    @ViewBuilder
+    private func topBar(landscape: Bool) -> some View {
+        if landscape {
+            HStack(spacing: 6) {
+                menu
+                if session.fastForward {
+                    Image(systemName: "forward.fill")
+                        .foregroundStyle(.white.opacity(0.7))
+                }
+            }
+        } else {
+            HStack {
+                menu
+                Text(session.request.title)
+                    .font(.footnote)
+                    .foregroundStyle(.white.opacity(0.5))
+                    .lineLimit(1)
+                Spacer()
+                if session.fastForward {
+                    Image(systemName: "forward.fill")
+                        .foregroundStyle(.white.opacity(0.7))
+                        .padding(.trailing, 12)
+                }
+            }
+        }
+    }
+
+    private var menu: some View {
+        Menu {
+            if session.isEReader {
+                Button {
+                    session.paused = true
+                    showingCards = true
+                } label: {
+                    Label("Insert e-Reader Card", systemImage: "rectangle.and.hand.point.up.left")
+                }
+                Button {
+                    session.paused = true
+                    showingScanner = true
+                } label: {
+                    Label("Scan a New Card", systemImage: "camera.viewfinder")
+                }
+            }
+            Button {
+                if showsControls {
+                    hideTouchControls = true
+                } else {
+                    hideTouchControls = false
+                    if session.controllerConnected {
+                        autoHideWithController = false
                     }
-                    Button {
-                        session.paused = true
-                        showingScanner = true
-                    } label: {
-                        Label("Scan a New Card", systemImage: "camera.viewfinder")
-                    }
-                }
-                Button {
-                    if showsControls {
-                        hideTouchControls = true
-                    } else {
-                        hideTouchControls = false
-                        if session.controllerConnected {
-                            autoHideWithController = false
-                        }
-                    }
-                } label: {
-                    Label(showsControls ? "Hide Controls" : "Show Controls",
-                          systemImage: showsControls ? "eye.slash" : "eye")
-                }
-                Toggle(isOn: $autoHideWithController) {
-                    Label("Hide Controls With a Game Controller", systemImage: "gamecontroller")
-                }
-                Button {
-                    session.fastForward.toggle()
-                } label: {
-                    Label(session.fastForward ? "Normal Speed" : "Fast Forward", systemImage: "forward")
-                }
-                Button {
-                    session.saveState()
-                } label: {
-                    Label("Save State", systemImage: "square.and.arrow.down")
-                }
-                Button {
-                    session.loadState()
-                } label: {
-                    Label("Load State", systemImage: "square.and.arrow.up")
-                }
-                Button {
-                    session.reset()
-                } label: {
-                    Label("Reset", systemImage: "arrow.counterclockwise")
-                }
-                Button(role: .destructive) {
-                    dismiss()
-                } label: {
-                    Label("Quit", systemImage: "xmark")
                 }
             } label: {
-                Image(systemName: "ellipsis.circle.fill")
-                    .font(.title2)
-                    .foregroundStyle(.white.opacity(0.7))
-                    .padding(10)
+                Label(showsControls ? "Hide Controls" : "Show Controls",
+                      systemImage: showsControls ? "eye.slash" : "eye")
             }
-            Text(session.request.title)
-                .font(.footnote)
-                .foregroundStyle(.white.opacity(0.5))
-                .lineLimit(1)
-            Spacer()
-            if session.fastForward {
-                Image(systemName: "forward.fill")
-                    .foregroundStyle(.white.opacity(0.7))
-                    .padding(.trailing, 12)
+            Toggle(isOn: $autoHideWithController) {
+                Label("Hide Controls With a Game Controller", systemImage: "gamecontroller")
             }
+            Button {
+                session.fastForward.toggle()
+            } label: {
+                Label(session.fastForward ? "Normal Speed" : "Fast Forward", systemImage: "forward")
+            }
+            Button {
+                session.saveState()
+            } label: {
+                Label("Save State", systemImage: "square.and.arrow.down")
+            }
+            Button {
+                session.loadState()
+            } label: {
+                Label("Load State", systemImage: "square.and.arrow.up")
+            }
+            Button {
+                session.reset()
+            } label: {
+                Label("Reset", systemImage: "arrow.counterclockwise")
+            }
+            Button(role: .destructive) {
+                dismiss()
+            } label: {
+                Label("Quit", systemImage: "xmark")
+            }
+        } label: {
+            Image(systemName: "ellipsis.circle.fill")
+                .font(.title2)
+                .foregroundStyle(.white.opacity(0.7))
+                .padding(10)
         }
     }
 
