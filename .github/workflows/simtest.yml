@@ -64,7 +64,9 @@ jobs:
 
       - name: Run test games in the simulator
         run: |
+          set +e
           mkdir -p results
+          trap 'echo "step failed at line $LINENO: $BASH_COMMAND" >> results/summary.txt' ERR
           python3 scripts/make_test_roms.py testroms
           UDID=$(xcrun simctl list devices available -j | python3 -c '
           import json,sys
@@ -115,16 +117,19 @@ jobs:
           ls -la ~/Library/Logs/DiagnosticReports/ >> results/summary.txt 2>&1 || true
           find ~/Library/Logs/DiagnosticReports -iname "*duo*" -exec cp {} results/ \; 2>/dev/null || true
           ls -l results
+          echo "::notice title=Simulator test summary::$(head -c 3500 results/summary.txt | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}')"
 
       - name: Publish results
         if: always()
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          set +e
           mkdir -p results
+          echo "published $(date -u)" > results/published.txt
           [ -f build/xcodebuild-sim.log ] && tail -300 build/xcodebuild-sim.log > results/xcodebuild-sim-tail.txt
           cd results
-          for f in *.ips *.crash; do [ -e "$f" ] && mv "$f" "$(echo "$f" | tr ' ' '_').txt"; done
+          for f in *.ips *.crash; do if [ -e "$f" ]; then mv "$f" "$(echo "$f" | tr ' ' '_').txt"; fi; done
           TAG="duoadvance-simtest-${{ github.run_number }}"
           gh release create "$TAG" * --repo "${{ github.repository }}" --target "${{ github.sha }}" \
             --title "Duo Advance simulator test ${{ github.run_number }}" --notes "Test results with homemade ROMs." --prerelease
