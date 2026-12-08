@@ -105,6 +105,8 @@ MBEmu* mb_create(const char* romPath, const char* savePath, const char* biosPath
 
     MBLOG("save/bios loaded");
     mCoreConfigSetDefaultValue(&core->config, "idleOptimization", "detect");
+    // The core's volume option starts at 0 (mute); mGBA's own frontends set it to full (0x100)
+    mCoreConfigSetDefaultIntValue(&core->config, "volume", 0x100);
     mCoreConfigSetDefaultValue(&core->config, "useBios", biosPath ? "1" : "0");
     mCoreLoadConfig(core);
     MBLOG("config loaded, resetting");

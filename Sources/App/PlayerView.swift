@@ -8,6 +8,14 @@ struct PlayerView: View {
     @State private var merger: TouchKeyMerger?
     @State private var showingCards = false
     @State private var showingScanner = false
+    /// Remembered between games: the on-screen buttons are hidden.
+    @AppStorage("hideTouchControls") private var hideTouchControls = false
+    /// Remembered between games: hide the on-screen buttons while a game controller is connected.
+    @AppStorage("autoHideWithController") private var autoHideWithController = true
+
+    private var showsControls: Bool {
+        !hideTouchControls && !(autoHideWithController && session.controllerConnected)
+    }
 
     init(request: LaunchRequest, stateURL: URL, biosURL: URL?) {
         _session = StateObject(wrappedValue: EmulatorSession(request: request, stateURL: stateURL, biosURL: biosURL))
@@ -20,6 +28,11 @@ struct PlayerView: View {
                 Color.black.ignoresSafeArea()
                 if session.failed {
                     failure
+                } else if !showsControls {
+                    GameScreen(session: session)
+                        .aspectRatio(aspect, contentMode: .fit)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .ignoresSafeArea()
                 } else if landscape {
                     landscapeLayout(geo.size)
                 } else {
@@ -43,6 +56,12 @@ struct PlayerView: View {
         }
         .onChange(of: scenePhase) { phase in
             session.paused = phase != .active
+        }
+        .onChange(of: showsControls) { shown in
+            if !shown {
+                // release any button still held down on the hidden pad
+                session.setTouchKeys([])
+            }
         }
         .sheet(isPresented: $showingCards, onDismiss: {
             if !showingScanner {
@@ -118,6 +137,22 @@ struct PlayerView: View {
                     } label: {
                         Label("Scan a New Card", systemImage: "camera.viewfinder")
                     }
+                }
+                Button {
+                    if showsControls {
+                        hideTouchControls = true
+                    } else {
+                        hideTouchControls = false
+                        if session.controllerConnected {
+                            autoHideWithController = false
+                        }
+                    }
+                } label: {
+                    Label(showsControls ? "Hide Controls" : "Show Controls",
+                          systemImage: showsControls ? "eye.slash" : "eye")
+                }
+                Toggle(isOn: $autoHideWithController) {
+                    Label("Hide Controls With a Game Controller", systemImage: "gamecontroller")
                 }
                 Button {
                     session.fastForward.toggle()

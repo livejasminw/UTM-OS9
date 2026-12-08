@@ -24,7 +24,27 @@ def gba(title: bytes, code: bytes, size: int) -> bytes:
     rom[0xB3:0xBD] = bytes(10)
     rom[0xBD] = (-(sum(rom[0xA0:0xBD]) + 0x19)) & 0xFF
     rom[0xBE:0xC0] = bytes(2)
-    rom[0xC0:0xC4] = struct.pack("<I", 0xEAFFFFFE)  # b . (loop forever)
+    # Turn on sound channel 1 with a steady tone, then loop forever
+    def ldr(rd, at, lit):
+        return 0xE59F0000 | (rd << 12) | (lit - (at + 8))
+
+    def strh(rd, rn, imm):
+        return 0xE1C000B0 | (rn << 16) | (rd << 12) | ((imm >> 4) << 8) | (imm & 0xF)
+
+    lit = 0xF0
+    literals = [0x04000000, 0x0080, 0xFF77, 0x0002, 0xF080, 0x8600]
+    code = [ldr(0, 0xC0, lit)]
+    at = 0xC4
+    for value_index, reg in zip(range(1, 6), [0x84, 0x80, 0x82, 0x62, 0x64]):
+        code.append(ldr(1, at, lit + 4 * value_index))
+        code.append(strh(1, 0, reg))
+        at += 8
+    code.append(0xEAFFFFFE)  # b . (loop forever)
+    assert 0xC0 + 4 * len(code) <= lit
+    for i, word in enumerate(code):
+        rom[0xC0 + 4 * i:0xC4 + 4 * i] = struct.pack("<I", word)
+    for i, word in enumerate(literals):
+        rom[lit + 4 * i:lit + 4 + 4 * i] = struct.pack("<I", word)
     return bytes(rom)
 
 

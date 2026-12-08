@@ -42,6 +42,8 @@ final class EmulatorSession: ObservableObject {
         }
     }
     @Published var notice: String?
+    /// A game controller with a full set of buttons is connected.
+    @Published private(set) var controllerConnected = false
 
     private var emu: OpaquePointer?
     private let lock = NSLock()
@@ -165,7 +167,8 @@ final class EmulatorSession: ObservableObject {
             lock.unlock()
             frames += 1
             if frames == 1 || frames == 600 {
-                duoLog("frame \(frames) ok, \(count) audio frames")
+                let peak = samples.prefix(count * 2).map { abs(Int($0)) }.max() ?? 0
+                duoLog("frame \(frames) ok, \(count) audio frames, peak level \(peak)")
             }
 
             if !fast {
@@ -249,11 +252,18 @@ final class EmulatorSession: ObservableObject {
             if let controller = note.object as? GCController {
                 self?.attach(controller)
             }
+            self?.updateControllerConnected()
         })
         controllerObservers.append(center.addObserver(forName: .GCControllerDidDisconnect, object: nil, queue: .main) { [weak self] _ in
             self?.setPadKeys([])
+            self?.updateControllerConnected()
         })
         GCController.controllers().forEach(attach)
+        updateControllerConnected()
+    }
+
+    private func updateControllerConnected() {
+        controllerConnected = GCController.controllers().contains { $0.extendedGamepad != nil }
     }
 
     private func attach(_ controller: GCController) {
@@ -351,7 +361,11 @@ final class AudioOutput {
         self.node = node
         engine.attach(node)
         engine.connect(node, to: engine.mainMixerNode, format: format)
-        try? engine.start()
+        do {
+            try engine.start()
+        } catch {
+            duoLog("audio engine failed to start: \(error)")
+        }
     }
 
     func stop() {
