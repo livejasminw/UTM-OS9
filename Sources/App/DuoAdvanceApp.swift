@@ -118,7 +118,7 @@ struct LibraryView: View {
         guard playing == nil, let target = ProcessInfo.processInfo.environment["DUO_AUTOPLAY"] else {
             return
         }
-        NSLog("DuoAdvance autoplay: %@", target)
+        duoLog("autoplay: \(target)")
         switch target {
         case "ereader":
             playing = library.launchEReader()
@@ -128,7 +128,7 @@ struct LibraryView: View {
             playing = library.games.first { $0.name == target }.map { library.launch($0) }
         }
         if playing == nil {
-            NSLog("DuoAdvance autoplay: nothing to start")
+            duoLog("autoplay: nothing to start")
         }
     }
 

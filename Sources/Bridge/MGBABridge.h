@@ -33,6 +33,10 @@ enum {
 
 /// Loads a ROM. The save file is created if missing and written back as the game saves.
 /// biosPath may be NULL (mGBA then uses its built-in BIOS). Returns NULL on failure.
+/// Diagnostics: lines go to stderr and, once opened, to a log file (flushed to disk at once).
+void mb_log_open(const char* path);
+void mb_log(const char* message);
+
 MBEmu* mb_create(const char* romPath, const char* savePath, const char* biosPath);
 void mb_destroy(MBEmu* emu);
 

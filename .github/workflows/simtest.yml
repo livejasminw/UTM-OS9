@@ -78,6 +78,11 @@ jobs:
           DATA=$(xcrun simctl get_app_container "$UDID" $BID data)
           mkdir -p "$DATA/Documents"
           cp testroms/* "$DATA/Documents/"
+          # first launch (sorts the files into folders), then quit
+          xcrun simctl launch "$UDID" $BID
+          sleep 20
+          xcrun simctl terminate "$UDID" $BID || true
+          sleep 2
           for CASE in "Test Game" "Test GB" ereader program; do
             SAFE=$(echo "$CASE" | tr ' ' '_')
             echo "=== $CASE ===" | tee -a results/summary.txt
@@ -90,16 +95,19 @@ jobs:
             else
               echo "NOT RUNNING (crashed or quit)" | tee -a results/summary.txt
             fi
-            grep -a "DuoAdvance" "results/log_$SAFE.txt" | tail -12 | tee -a results/summary.txt || true
+            echo "--- last log lines ---" >> results/summary.txt
+            tail -25 "$DATA/Documents/System/log.txt" >> results/summary.txt 2>&1 || true
             xcrun simctl terminate "$UDID" $BID || true
             sleep 2
             kill $LPID 2>/dev/null || true
           done
           echo "=== files in Documents ===" >> results/summary.txt
           (cd "$DATA/Documents" && find . -type f | sort) >> results/summary.txt
-          for f in ~/Library/Logs/DiagnosticReports/*Duo*; do
-            [ -e "$f" ] && cp "$f" results/
-          done
+          cp "$DATA/Documents/System/log.txt" results/app-log.txt || true
+          sleep 15
+          echo "=== crash reports ===" >> results/summary.txt
+          ls -la ~/Library/Logs/DiagnosticReports/ >> results/summary.txt 2>&1 || true
+          find ~/Library/Logs/DiagnosticReports -iname "*duo*" -exec cp {} results/ \; 2>/dev/null || true
           ls -l results
 
       - name: Publish results
@@ -110,7 +118,7 @@ jobs:
           mkdir -p results
           [ -f build/xcodebuild-sim.log ] && tail -300 build/xcodebuild-sim.log > results/xcodebuild-sim-tail.txt
           cd results
-          for f in *.ips; do [ -e "$f" ] && mv "$f" "${f// /_}.txt"; done
+          for f in *.ips *.crash; do [ -e "$f" ] && mv "$f" "$(echo "$f" | tr ' ' '_').txt"; done
           TAG="duoadvance-simtest-${{ github.run_number }}"
           gh release create "$TAG" * --repo "${{ github.repository }}" --target "${{ github.sha }}" \
             --title "Duo Advance simulator test ${{ github.run_number }}" --notes "Test results with homemade ROMs." --prerelease

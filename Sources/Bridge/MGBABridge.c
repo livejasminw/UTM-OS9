@@ -22,15 +22,51 @@ struct MBEmu {
     bool ereader;
 };
 
-#define MBLOG(...) do { fprintf(stderr, "DuoAdvance bridge: " __VA_ARGS__); fputc(10, stderr); fflush(stderr); } while (0)
+#include <stdarg.h>
+#include <unistd.h>
+
+static FILE* mbLogFile;
+
+void mb_log_open(const char* path) {
+    if (mbLogFile) {
+        fclose(mbLogFile);
+    }
+    mbLogFile = fopen(path, "a");
+}
+
+static void mb_logf(const char* format, ...) {
+    char line[1024];
+    va_list args;
+    va_start(args, format);
+    vsnprintf(line, sizeof(line), format, args);
+    va_end(args);
+    fprintf(stderr, "DuoAdvance: %s
+", line);
+    fflush(stderr);
+    if (mbLogFile) {
+        fprintf(mbLogFile, "%s
+", line);
+        fflush(mbLogFile);
+        fsync(fileno(mbLogFile));
+    }
+}
+
+void mb_log(const char* message) {
+    mb_logf("%s", message);
+}
+
+#define MBLOG(...) mb_logf(__VA_ARGS__)
 
 MBEmu* mb_create(const char* romPath, const char* savePath, const char* biosPath) {
     MBLOG("create rom=%s save=%s bios=%s", romPath, savePath ? savePath : "-", biosPath ? biosPath : "-");
     struct mCore* core = mCoreFind(romPath);
     if (!core) {
+        MBLOG("no core accepts this file");
         return NULL;
     }
+    MBLOG("core found, platform %d", (int) core->platform(core));
     if (!core->init(core)) {
+        MBLOG("core init failed");
         free(core);
         return NULL;
     }
@@ -44,15 +80,19 @@ MBEmu* mb_create(const char* romPath, const char* savePath, const char* biosPath
     emu->video = calloc((size_t) emu->width * emu->height, sizeof(mColor));
     core->setVideoBuffer(core, emu->video, emu->width);
     core->setAudioBufferSize(core, 4096);
+    MBLOG("video %ux%u", emu->width, emu->height);
 
     if (!mCoreLoadFile(core, romPath)) {
+        MBLOG("ROM load failed");
         mb_destroy(emu);
         return NULL;
     }
     MBLOG("ROM loaded");
     if (savePath) {
         struct VFile* save = VFileOpen(savePath, O_CREAT | O_RDWR);
+        MBLOG("save file %s", save ? "opened" : "could not be opened");
         if (save && !core->loadSave(core, save)) {
+            MBLOG("save load failed");
             save->close(save);
         }
     }
@@ -67,6 +107,7 @@ MBEmu* mb_create(const char* romPath, const char* savePath, const char* biosPath
     mCoreConfigSetDefaultValue(&core->config, "idleOptimization", "detect");
     mCoreConfigSetDefaultValue(&core->config, "useBios", biosPath ? "1" : "0");
     mCoreLoadConfig(core);
+    MBLOG("config loaded, resetting");
     core->reset(core);
 
     MBLOG("reset done");

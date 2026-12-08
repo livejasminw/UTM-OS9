@@ -84,7 +84,7 @@ final class EmulatorSession: ObservableObject {
                 return mb_create(rom, save, nil)
             }
         }
-        NSLog("DuoAdvance: mb_create(%@, %@) -> %@", request.rom.lastPathComponent, request.save.lastPathComponent, made == nil ? "nil" : "ok")
+        duoLog("mb_create(\(request.rom.lastPathComponent), \(request.save.lastPathComponent)) -> \(made == nil ? "nil" : "ok")")
         guard let created = made else {
             failed = true
             return
@@ -92,13 +92,15 @@ final class EmulatorSession: ObservableObject {
         emu = created
         isEReader = mb_is_ereader(created)
         isGBA = mb_platform(created) == Int32(MB_PLATFORM_GBA)
+        duoLog("starting audio at \(mb_audio_rate(created)) Hz")
         audio.start(sampleRate: Double(mb_audio_rate(created)))
+        duoLog("audio started")
         if let card = request.card {
             insertCard(card)
         }
         observeControllers()
         running = true
-        NSLog("DuoAdvance: started, ereader=%ld gba=%ld rate=%u fps=%.2f", isEReader ? 1 : 0, isGBA ? 1 : 0, mb_audio_rate(created), mb_frame_rate(created))
+        duoLog("started, ereader=\(isEReader) gba=\(isGBA) fps=\(mb_frame_rate(created))")
         let thread = Thread { [weak self] in
             self?.runLoop()
         }
@@ -163,7 +165,7 @@ final class EmulatorSession: ObservableObject {
             lock.unlock()
             frames += 1
             if frames == 1 || frames == 600 {
-                NSLog("DuoAdvance: frame %ld ok, %ld audio frames", frames, count)
+                duoLog("frame \(frames) ok, \(count) audio frames")
             }
 
             if !fast {

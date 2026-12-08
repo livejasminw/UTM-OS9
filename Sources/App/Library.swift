@@ -67,6 +67,7 @@ final class Library: ObservableObject {
         for dir in [romsDir, savesDir, programsDir, cardsDir, statesDir, systemDir, backupsDir] {
             try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         }
+        Self.openLog(in: systemDir)
         refresh()
     }
 
@@ -306,6 +307,19 @@ final class Library: ObservableObject {
         statesDir.appendingPathComponent(request.save.deletingPathExtension().lastPathComponent + ".ss1")
     }
 
+    // MARK: - Diagnostics
+
+    /// Keeps a short log in System/log.txt (visible in the Files app) so problems can be reported.
+    private static func openLog(in dir: URL) {
+        let url = dir.appendingPathComponent("log.txt")
+        if let size = try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? Int, size > 256 * 1024 {
+            try? FileManager.default.removeItem(at: url)
+        }
+        mb_log_open(url.path)
+        let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "?"
+        duoLog("--- Duo Advance \(version) started \(Date()) ---")
+    }
+
     // MARK: - File formats
 
     /// e-Reader ROMs have game code PSAE (US), PSAJ (Japan) or PSAP (Europe) in the header.
@@ -370,4 +384,9 @@ extension UIImage {
         }
         return drawn.cgImage
     }
+}
+
+/// Writes a line to the console and to System/log.txt.
+func duoLog(_ message: String) {
+    mb_log(message)
 }
