@@ -42,12 +42,10 @@ static void mb_logf(const char* format, ...) {
     va_start(args, format);
     vsnprintf(line, sizeof(line), format, args);
     va_end(args);
-    fprintf(stderr, "DuoAdvance: %s
-", line);
+    fprintf(stderr, "DuoAdvance: %s\n", line);
     fflush(stderr);
     if (mbLogFile) {
-        fprintf(mbLogFile, "%s
-", line);
+        fprintf(mbLogFile, "%s\n", line);
         fflush(mbLogFile);
         fsync(fileno(mbLogFile));
     }
