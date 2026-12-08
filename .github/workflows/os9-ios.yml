@@ -12,9 +12,9 @@ on:
         required: true
         default: 'false'
       runner:
-        description: 'Runner image (macos-15 or macos-26)'
+        description: 'Runner image (macos-15-intel, macos-15 or macos-26)'
         required: false
-        default: 'macos-15'
+        default: 'macos-15-intel'
 
 concurrency:
   group: os9-ios-${{ github.ref }}
@@ -32,8 +32,8 @@ jobs:
   # waiting for its own machine has been cancelled after 15 minutes twice.
   build:
     name: Build dependencies, app and IPA
-    # macos-26 arm64 hosted runners kept failing to be acquired; macos-15 has more capacity
-    runs-on: ${{ github.event.inputs.runner || 'macos-15' }}
+    # arm64 (Apple silicon) hosted runners kept failing to be acquired; Intel runners still cross-build iOS
+    runs-on: ${{ github.event.inputs.runner || 'macos-15-intel' }}
     timeout-minutes: 360
     steps:
       - name: Checkout
