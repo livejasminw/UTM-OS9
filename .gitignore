@@ -1,0 +1,12 @@
+build/
+third_party/
+*.xcodeproj/
+Payload/
+*.ipa
+# never commit games, saves, BIOS or card dumps
+*.gba
+*.gb
+*.gbc
+*.sav
+*.raw
+*.bin

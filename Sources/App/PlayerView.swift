@@ -1,0 +1,247 @@
+import SwiftUI
+
+struct PlayerView: View {
+    @EnvironmentObject private var library: Library
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.scenePhase) private var scenePhase
+    @StateObject private var session: EmulatorSession
+    @State private var merger: TouchKeyMerger?
+    @State private var showingCards = false
+    @State private var showingScanner = false
+
+    init(request: LaunchRequest, stateURL: URL, biosURL: URL?) {
+        _session = StateObject(wrappedValue: EmulatorSession(request: request, stateURL: stateURL, biosURL: biosURL))
+    }
+
+    var body: some View {
+        GeometryReader { geo in
+            let landscape = geo.size.width > geo.size.height
+            ZStack(alignment: .top) {
+                Color.black.ignoresSafeArea()
+                if session.failed {
+                    failure
+                } else if landscape {
+                    landscapeLayout(geo.size)
+                } else {
+                    portraitLayout(geo.size)
+                }
+                topBar
+                if let notice = session.notice {
+                    noticeView(notice)
+                }
+            }
+        }
+        .statusBarHidden()
+        .persistentSystemOverlays(.hidden)
+        .onAppear {
+            let session = self.session
+            merger = TouchKeyMerger { session.setTouchKeys($0) }
+            session.start()
+        }
+        .onDisappear {
+            session.stop()
+        }
+        .onChange(of: scenePhase) { phase in
+            session.paused = phase != .active
+        }
+        .sheet(isPresented: $showingCards, onDismiss: {
+            if !showingScanner {
+                session.paused = false
+            }
+        }) {
+            CardPickerView { url in
+                showingCards = false
+                session.insertCard(url)
+                session.paused = false
+            } onScan: {
+                showingCards = false
+                showingScanner = true
+            }
+            .environmentObject(library)
+        }
+        .sheet(isPresented: $showingScanner, onDismiss: { session.paused = false }) {
+            CardScannerView { url in
+                showingScanner = false
+                session.insertCard(url)
+            }
+            .environmentObject(library)
+        }
+    }
+
+    private var aspect: CGFloat {
+        session.isGBA ? 240.0 / 160.0 : 160.0 / 144.0
+    }
+
+    private func portraitLayout(_ size: CGSize) -> some View {
+        VStack(spacing: 0) {
+            Spacer().frame(height: 44)
+            GameScreen(session: session)
+                .aspectRatio(aspect, contentMode: .fit)
+                .frame(maxWidth: .infinity)
+            ControlPad(part: .full, showsShoulders: session.isGBA) { keys in
+                merger?.set(keys, for: .full)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+    }
+
+    private func landscapeLayout(_ size: CGSize) -> some View {
+        let side = max(120, (size.width - size.height * aspect) / 2)
+        return HStack(spacing: 0) {
+            ControlPad(part: .left, showsShoulders: session.isGBA) { keys in
+                merger?.set(keys, for: .left)
+            }
+            .frame(width: side)
+            GameScreen(session: session)
+                .aspectRatio(aspect, contentMode: .fit)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            ControlPad(part: .right, showsShoulders: session.isGBA) { keys in
+                merger?.set(keys, for: .right)
+            }
+            .frame(width: side)
+        }
+    }
+
+    private var topBar: some View {
+        HStack {
+            Menu {
+                if session.isEReader {
+                    Button {
+                        session.paused = true
+                        showingCards = true
+                    } label: {
+                        Label("Insert e-Reader Card", systemImage: "rectangle.and.hand.point.up.left")
+                    }
+                    Button {
+                        session.paused = true
+                        showingScanner = true
+                    } label: {
+                        Label("Scan a New Card", systemImage: "camera.viewfinder")
+                    }
+                }
+                Button {
+                    session.fastForward.toggle()
+                } label: {
+                    Label(session.fastForward ? "Normal Speed" : "Fast Forward", systemImage: "forward")
+                }
+                Button {
+                    session.saveState()
+                } label: {
+                    Label("Save State", systemImage: "square.and.arrow.down")
+                }
+                Button {
+                    session.loadState()
+                } label: {
+                    Label("Load State", systemImage: "square.and.arrow.up")
+                }
+                Button {
+                    session.reset()
+                } label: {
+                    Label("Reset", systemImage: "arrow.counterclockwise")
+                }
+                Button(role: .destructive) {
+                    dismiss()
+                } label: {
+                    Label("Quit", systemImage: "xmark")
+                }
+            } label: {
+                Image(systemName: "ellipsis.circle.fill")
+                    .font(.title2)
+                    .foregroundStyle(.white.opacity(0.7))
+                    .padding(10)
+            }
+            Text(session.request.title)
+                .font(.footnote)
+                .foregroundStyle(.white.opacity(0.5))
+                .lineLimit(1)
+            Spacer()
+            if session.fastForward {
+                Image(systemName: "forward.fill")
+                    .foregroundStyle(.white.opacity(0.7))
+                    .padding(.trailing, 12)
+            }
+        }
+    }
+
+    private func noticeView(_ text: String) -> some View {
+        VStack {
+            Spacer()
+            Text(text)
+                .font(.footnote)
+                .multilineTextAlignment(.center)
+                .padding(12)
+                .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 12))
+                .padding(.horizontal, 24)
+                .padding(.bottom, 120)
+                .onTapGesture {
+                    session.notice = nil
+                }
+        }
+        .task(id: text) {
+            try? await Task.sleep(nanoseconds: 5_000_000_000)
+            if session.notice == text {
+                session.notice = nil
+            }
+        }
+    }
+
+    private var failure: some View {
+        VStack(spacing: 16) {
+            Image(systemName: "exclamationmark.triangle")
+                .font(.largeTitle)
+            Text("This file couldn't be started.")
+            Text(session.request.rom.lastPathComponent)
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+            Button("Close") {
+                dismiss()
+            }
+        }
+        .foregroundStyle(.white)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+}
+
+/// Picks a card from the library to put in the e-Reader.
+struct CardPickerView: View {
+    @EnvironmentObject private var library: Library
+    @Environment(\.dismiss) private var dismiss
+    let onPick: (URL) -> Void
+    let onScan: () -> Void
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Section {
+                    Button {
+                        onScan()
+                    } label: {
+                        Label("Scan a New Card", systemImage: "camera.viewfinder")
+                    }
+                }
+                Section("Your Cards") {
+                    if library.cards.isEmpty {
+                        Text("No cards yet. Scan one, or add .raw card files.")
+                            .foregroundStyle(.secondary)
+                    }
+                    ForEach(library.cards) { card in
+                        Button {
+                            onPick(card.url)
+                        } label: {
+                            Label(card.name, systemImage: "rectangle.on.rectangle")
+                        }
+                    }
+                }
+            }
+            .navigationTitle("Insert Card")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel") {
+                        dismiss()
+                    }
+                }
+            }
+        }
+    }
+}

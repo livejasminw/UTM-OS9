@@ -1,0 +1,40 @@
+name: DuoAdvance
+options:
+  bundleIdPrefix: app.duoadvance
+  deploymentTarget:
+    iOS: "16.0"
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    CODE_SIGNING_ALLOWED: NO
+    CODE_SIGNING_REQUIRED: NO
+    CODE_SIGN_IDENTITY: ""
+    ENABLE_BITCODE: NO
+targets:
+  DuoAdvance:
+    type: application
+    platform: iOS
+    scheme: {}
+    sources:
+      - path: Sources
+    settings:
+      base:
+        PRODUCT_NAME: Duo Advance
+        PRODUCT_BUNDLE_IDENTIFIER: app.duoadvance.DuoAdvance
+        MARKETING_VERSION: "1.0"
+        CURRENT_PROJECT_VERSION: "1"
+        TARGETED_DEVICE_FAMILY: "1,2"
+        ARCHS: arm64
+        SWIFT_OBJC_BRIDGING_HEADER: Sources/Bridge/DuoAdvance-Bridging-Header.h
+        HEADER_SEARCH_PATHS:
+          - $(PROJECT_DIR)/third_party/mgba/include
+          - $(PROJECT_DIR)/build/mgba/include
+        LIBRARY_SEARCH_PATHS:
+          - $(PROJECT_DIR)/build/mgba
+        OTHER_LDFLAGS:
+          - -lmgba-all
+          - -lz
+        GCC_OPTIMIZATION_LEVEL: s
+        ASSETCATALOG_COMPILER_APPICON_NAME: ""
+        INFOPLIST_FILE: Sources/Info.plist
+        GENERATE_INFOPLIST_FILE: NO

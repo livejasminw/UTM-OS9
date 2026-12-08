@@ -1,0 +1,394 @@
+import AVFoundation
+import CoreGraphics
+import Foundation
+import GameController
+import QuartzCore
+
+struct GBAKeys: OptionSet {
+    let rawValue: UInt32
+    static let a = GBAKeys(rawValue: UInt32(MB_KEY_A))
+    static let b = GBAKeys(rawValue: UInt32(MB_KEY_B))
+    static let select = GBAKeys(rawValue: UInt32(MB_KEY_SELECT))
+    static let start = GBAKeys(rawValue: UInt32(MB_KEY_START))
+    static let right = GBAKeys(rawValue: UInt32(MB_KEY_RIGHT))
+    static let left = GBAKeys(rawValue: UInt32(MB_KEY_LEFT))
+    static let up = GBAKeys(rawValue: UInt32(MB_KEY_UP))
+    static let down = GBAKeys(rawValue: UInt32(MB_KEY_DOWN))
+    static let r = GBAKeys(rawValue: UInt32(MB_KEY_R))
+    static let l = GBAKeys(rawValue: UInt32(MB_KEY_L))
+}
+
+/// Runs one game on a background thread.
+final class EmulatorSession: ObservableObject {
+    let request: LaunchRequest
+    let stateURL: URL
+    private let biosURL: URL?
+
+    @Published private(set) var isEReader = false
+    @Published private(set) var isGBA = true
+    @Published private(set) var failed = false
+    @Published var paused = false {
+        didSet {
+            lock.lock()
+            pausedFlag = paused
+            lock.unlock()
+        }
+    }
+    @Published var fastForward = false {
+        didSet {
+            lock.lock()
+            fastFlag = fastForward
+            lock.unlock()
+        }
+    }
+    @Published var notice: String?
+
+    private var emu: OpaquePointer?
+    private let lock = NSLock()
+    private var running = false
+    private var pausedFlag = false
+    private var fastFlag = false
+    private let finished = DispatchSemaphore(value: 0)
+
+    private var touchKeys: GBAKeys = []
+    private var padKeys: GBAKeys = []
+
+    private var frame: [UInt32] = []
+    private var frameWidth = 0
+    private var frameHeight = 0
+    private(set) var frameSerial = 0
+
+    private let audio = AudioOutput()
+    private var controllerObservers: [NSObjectProtocol] = []
+
+    init(request: LaunchRequest, stateURL: URL, biosURL: URL?) {
+        self.request = request
+        self.stateURL = stateURL
+        self.biosURL = biosURL
+    }
+
+    deinit {
+        stop()
+    }
+
+    func start() {
+        guard emu == nil, !failed else {
+            return
+        }
+        let bios = biosURL?.path
+        let made: OpaquePointer? = request.rom.path.withCString { rom in
+            request.save.path.withCString { save in
+                if let bios {
+                    return bios.withCString { mb_create(rom, save, $0) }
+                }
+                return mb_create(rom, save, nil)
+            }
+        }
+        guard let created = made else {
+            failed = true
+            return
+        }
+        emu = created
+        isEReader = mb_is_ereader(created)
+        isGBA = mb_platform(created) == Int32(MB_PLATFORM_GBA)
+        audio.start(sampleRate: Double(mb_audio_rate(created)))
+        if let card = request.card {
+            insertCard(card)
+        }
+        observeControllers()
+        running = true
+        let thread = Thread { [weak self] in
+            self?.runLoop()
+        }
+        thread.name = "Emulation"
+        thread.qualityOfService = .userInteractive
+        thread.start()
+    }
+
+    func stop() {
+        guard let current = emu else {
+            return
+        }
+        lock.lock()
+        let wasRunning = running
+        running = false
+        lock.unlock()
+        if wasRunning {
+            finished.wait()
+        }
+        lock.lock()
+        mb_destroy(current)
+        emu = nil
+        lock.unlock()
+        audio.stop()
+        for observer in controllerObservers {
+            NotificationCenter.default.removeObserver(observer)
+        }
+        controllerObservers = []
+    }
+
+    // MARK: - Emulation thread
+
+    private func runLoop() {
+        guard let emu else {
+            finished.signal()
+            return
+        }
+        let period = 1.0 / mb_frame_rate(emu)
+        var next = CACurrentMediaTime()
+        var samples = [Int16](repeating: 0, count: 8192 * 2)
+
+        while true {
+            lock.lock()
+            if !running {
+                lock.unlock()
+                break
+            }
+            if pausedFlag {
+                lock.unlock()
+                Thread.sleep(forTimeInterval: 0.02)
+                next = CACurrentMediaTime()
+                continue
+            }
+            let fast = fastFlag
+            mb_set_keys(emu, touchKeys.union(padKeys).rawValue)
+            mb_run_frame(emu)
+            copyFrame(from: emu)
+            let count = samples.withUnsafeMutableBufferPointer { buffer in
+                mb_read_audio(emu, buffer.baseAddress, 8192)
+            }
+            lock.unlock()
+
+            if !fast {
+                audio.push(samples, frames: count)
+                next += period
+                let now = CACurrentMediaTime()
+                if next > now {
+                    Thread.sleep(forTimeInterval: next - now)
+                } else if now - next > 0.25 {
+                    next = now
+                }
+            } else {
+                next = CACurrentMediaTime()
+            }
+        }
+        finished.signal()
+    }
+
+    /// Called with the lock held.
+    private func copyFrame(from emu: OpaquePointer) {
+        var width: UInt32 = 0
+        var height: UInt32 = 0
+        mb_video_size(emu, &width, &height)
+        let w = Int(width)
+        let h = Int(height)
+        let stride = Int(mb_video_stride(emu))
+        guard w > 0, h > 0, let src = mb_video_buffer(emu) else {
+            return
+        }
+        if frame.count != w * h {
+            frame = [UInt32](repeating: 0, count: w * h)
+        }
+        frame.withUnsafeMutableBufferPointer { dst in
+            for y in 0 ..< h {
+                (dst.baseAddress! + y * w).update(from: src + y * stride, count: w)
+            }
+        }
+        frameWidth = w
+        frameHeight = h
+        frameSerial &+= 1
+    }
+
+    /// The latest frame, for the screen view.
+    func currentImage() -> CGImage? {
+        lock.lock()
+        let pixels = frame
+        let w = frameWidth
+        let h = frameHeight
+        lock.unlock()
+        guard w > 0, h > 0 else {
+            return nil
+        }
+        let data = pixels.withUnsafeBufferPointer { Data(buffer: $0) }
+        guard let provider = CGDataProvider(data: data as CFData) else {
+            return nil
+        }
+        // mGBA writes XBGR8: bytes in memory are R, G, B, unused
+        return CGImage(width: w, height: h, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: w * 4,
+                       space: CGColorSpaceCreateDeviceRGB(),
+                       bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.noneSkipLast.rawValue),
+                       provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent)
+    }
+
+    // MARK: - Input
+
+    func setTouchKeys(_ keys: GBAKeys) {
+        lock.lock()
+        touchKeys = keys
+        lock.unlock()
+    }
+
+    private func setPadKeys(_ keys: GBAKeys) {
+        lock.lock()
+        padKeys = keys
+        lock.unlock()
+    }
+
+    private func observeControllers() {
+        let center = NotificationCenter.default
+        controllerObservers.append(center.addObserver(forName: .GCControllerDidConnect, object: nil, queue: .main) { [weak self] note in
+            if let controller = note.object as? GCController {
+                self?.attach(controller)
+            }
+        })
+        controllerObservers.append(center.addObserver(forName: .GCControllerDidDisconnect, object: nil, queue: .main) { [weak self] _ in
+            self?.setPadKeys([])
+        })
+        GCController.controllers().forEach(attach)
+    }
+
+    private func attach(_ controller: GCController) {
+        guard let pad = controller.extendedGamepad else {
+            return
+        }
+        pad.valueChangedHandler = { [weak self] pad, _ in
+            var keys: GBAKeys = []
+            if pad.buttonA.isPressed { keys.insert(.a) }
+            if pad.buttonB.isPressed || pad.buttonX.isPressed { keys.insert(.b) }
+            if pad.buttonY.isPressed { keys.insert(.a) }
+            if pad.leftShoulder.isPressed || pad.leftTrigger.isPressed { keys.insert(.l) }
+            if pad.rightShoulder.isPressed || pad.rightTrigger.isPressed { keys.insert(.r) }
+            if pad.buttonMenu.isPressed { keys.insert(.start) }
+            if pad.buttonOptions?.isPressed == true { keys.insert(.select) }
+            let x = pad.dpad.xAxis.value + pad.leftThumbstick.xAxis.value
+            let y = pad.dpad.yAxis.value + pad.leftThumbstick.yAxis.value
+            if x < -0.5 { keys.insert(.left) }
+            if x > 0.5 { keys.insert(.right) }
+            if y > 0.5 { keys.insert(.up) }
+            if y < -0.5 { keys.insert(.down) }
+            self?.setPadKeys(keys)
+        }
+    }
+
+    // MARK: - Menu actions
+
+    func insertCard(_ url: URL) {
+        guard let data = try? Data(contentsOf: url) else {
+            notice = "Couldn't read \(url.lastPathComponent)."
+            return
+        }
+        lock.lock()
+        let ok = emu.map { e in data.withUnsafeBytes { mb_queue_card(e, $0.baseAddress, data.count) } } ?? false
+        lock.unlock()
+        notice = ok
+            ? "\u{201C}\(url.deletingPathExtension().lastPathComponent)\u{201D} is in the reader. Choose Scan Card in the e-Reader menu."
+            : "Cards can only be used with the e-Reader."
+    }
+
+    func reset() {
+        lock.lock()
+        if let emu {
+            mb_reset(emu)
+        }
+        lock.unlock()
+    }
+
+    func saveState() {
+        lock.lock()
+        let ok = emu.map { mb_save_state($0, stateURL.path) } ?? false
+        lock.unlock()
+        notice = ok ? "State saved." : "Couldn't save the state."
+    }
+
+    func loadState() {
+        guard FileManager.default.fileExists(atPath: stateURL.path) else {
+            notice = "No saved state yet."
+            return
+        }
+        lock.lock()
+        let ok = emu.map { mb_load_state($0, stateURL.path) } ?? false
+        lock.unlock()
+        notice = ok ? "State loaded." : "Couldn't load the state."
+    }
+}
+
+/// Plays the emulator's stereo samples. The engine converts from the core's rate to the device's.
+final class AudioOutput {
+    private let engine = AVAudioEngine()
+    private var node: AVAudioSourceNode?
+    private let lock = NSLock()
+    private var ring = [Int16](repeating: 0, count: 32768 * 2)
+    private var readIndex = 0
+    private var available = 0
+    private var maxBuffered = 4096
+
+    func start(sampleRate: Double) {
+        guard sampleRate > 0, let format = AVAudioFormat(standardFormatWithSampleRate: sampleRate, channels: 2) else {
+            return
+        }
+        maxBuffered = Int(sampleRate * 0.12)
+        try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .default, options: [.mixWithOthers])
+        try? AVAudioSession.sharedInstance().setActive(true)
+        let node = AVAudioSourceNode(format: format) { [weak self] _, _, frameCount, bufferList -> OSStatus in
+            let buffers = UnsafeMutableAudioBufferListPointer(bufferList)
+            guard buffers.count >= 2,
+                  let left = buffers[0].mData?.assumingMemoryBound(to: Float.self),
+                  let right = buffers[1].mData?.assumingMemoryBound(to: Float.self) else {
+                return noErr
+            }
+            self?.pull(left: left, right: right, frames: Int(frameCount))
+            return noErr
+        }
+        self.node = node
+        engine.attach(node)
+        engine.connect(node, to: engine.mainMixerNode, format: format)
+        try? engine.start()
+    }
+
+    func stop() {
+        engine.stop()
+        if let node {
+            engine.detach(node)
+        }
+        node = nil
+    }
+
+    func push(_ samples: [Int16], frames: Int) {
+        guard frames > 0 else {
+            return
+        }
+        lock.lock()
+        let capacity = ring.count / 2
+        var writeIndex = (readIndex + available) % capacity
+        for i in 0 ..< frames {
+            ring[writeIndex * 2] = samples[i * 2]
+            ring[writeIndex * 2 + 1] = samples[i * 2 + 1]
+            writeIndex = (writeIndex + 1) % capacity
+        }
+        available = min(available + frames, capacity)
+        // keep latency low: drop the oldest audio if the device falls behind
+        if available > maxBuffered {
+            let drop = available - maxBuffered / 2
+            readIndex = (readIndex + drop) % capacity
+            available -= drop
+        }
+        lock.unlock()
+    }
+
+    private func pull(left: UnsafeMutablePointer<Float>, right: UnsafeMutablePointer<Float>, frames: Int) {
+        lock.lock()
+        let capacity = ring.count / 2
+        let n = min(frames, available)
+        for i in 0 ..< n {
+            left[i] = Float(ring[readIndex * 2]) / 32768
+            right[i] = Float(ring[readIndex * 2 + 1]) / 32768
+            readIndex = (readIndex + 1) % capacity
+        }
+        available -= n
+        lock.unlock()
+        for i in n ..< frames {
+            left[i] = 0
+            right[i] = 0
+        }
+    }
+}

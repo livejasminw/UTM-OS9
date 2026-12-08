@@ -1,0 +1,71 @@
+name: Build IPA
+# Builds an unsigned IPA on a hosted Intel Mac (Apple-silicon hosted runners were unavailable).
+# Install it with iloader or SideStore, which sign it with your Apple ID.
+on:
+  push:
+    branches: [ main ]
+    paths-ignore: [ '**.md' ]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: macos-26-intel
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Select Xcode
+        run: |
+          X=$(ls -d /Applications/Xcode_2*.app | sort -V | tail -1)
+          echo "Using $X"
+          sudo xcode-select -s "$X"
+          xcodebuild -version
+
+      - name: Install tools
+        run: brew install xcodegen ldid
+
+      - name: Cache mGBA
+        id: mgba
+        uses: actions/cache@v4
+        with:
+          path: |
+            build/mgba
+            third_party/mgba
+          key: mgba-ios-${{ hashFiles('scripts/build_mgba.sh', 'scripts/patch_mgba.py') }}
+
+      - name: Build mGBA for iPhone
+        if: steps.mgba.outputs.cache-hit != 'true'
+        run: ./scripts/build_mgba.sh
+
+      - name: Generate Xcode project
+        run: xcodegen generate
+
+      - name: Build app
+        run: |
+          set -o pipefail
+          xcodebuild -project DuoAdvance.xcodeproj -scheme DuoAdvance -configuration Release \
+            -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build/dd \
+            CODE_SIGNING_ALLOWED=NO build | tee build/xcodebuild.log | grep -E "error:|warning: .*Swift|BUILD (SUCCEEDED|FAILED)" || true
+          test -d "build/dd/Build/Products/Release-iphoneos/Duo Advance.app"
+
+      - name: Package IPA
+        run: |
+          APP="build/dd/Build/Products/Release-iphoneos/Duo Advance.app"
+          ldid -S "$APP/Duo Advance"
+          rm -rf Payload && mkdir Payload
+          cp -R "$APP" Payload/
+          zip -qry DuoAdvance.ipa Payload
+          ls -l DuoAdvance.ipa
+
+      - name: Upload IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: DuoAdvance-ipa
+          path: DuoAdvance.ipa
+
+      - name: Upload build log
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-log
+          path: build/xcodebuild.log
