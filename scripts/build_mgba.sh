@@ -84,9 +84,7 @@ for d in defines:
     if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", name):
         continue
     lines += [f"#ifndef {name}", f"#define {name} {value}".rstrip(), "#endif"]
-out.write_text("
-".join(lines) + "
-")
+out.write_text(chr(10).join(lines) + chr(10))
 print(out.read_text())
 PY
 
