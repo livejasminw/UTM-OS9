@@ -38,7 +38,13 @@ jobs:
 
       - name: Build mGBA for iPhone
         if: steps.mgba.outputs.cache-hit != 'true'
-        run: ./scripts/build_mgba.sh
+        run: |
+          mkdir -p build
+          if ! ./scripts/build_mgba.sh > build/mgba-build.log 2>&1; then
+            echo "::error title=mGBA build failed::$(tail -60 build/mgba-build.log | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}')"
+            exit 1
+          fi
+          tail -60 build/mgba-build.log
 
       - name: Generate Xcode project
         run: xcodegen generate
