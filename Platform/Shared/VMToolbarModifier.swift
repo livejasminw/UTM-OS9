@@ -64,6 +64,7 @@ private extension VMToolbarModifier {
     @ViewBuilder
     func toolbar(_ content: Content) -> some View {
         #if os(iOS)
+        #if !NO_IOS27_SDK
         if #available(iOS 27, *) {
             content.toolbar {
                 prioritizedToolbarContent
@@ -73,6 +74,11 @@ private extension VMToolbarModifier {
                 groupedToolbarContent
             }
         }
+        #else // built with an SDK older than iOS 27
+        content.toolbar {
+            groupedToolbarContent
+        }
+        #endif
         #else
         content.toolbar {
             #if os(visionOS)
@@ -122,7 +128,7 @@ private extension VMToolbarModifier {
         #endif
     }
 
-    #if os(iOS)
+    #if os(iOS) && !NO_IOS27_SDK
     /// Separate items so that a bar too short for all of them drops the least important ones first.
     ///
     /// A vertical bar on the closed iPhone Duo overflows from the bottom, where Run and Stop sit.

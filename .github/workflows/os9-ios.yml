@@ -45,7 +45,12 @@ jobs:
           # UTM needs the iOS 27 SDK: use the newest Xcode 27 (or newer) on the image
           ls -d /Applications/Xcode*.app
           X=$(ls -d /Applications/Xcode_2[7-9]*.app 2>/dev/null | sort -V | tail -1)
-          [ -n "$X" ] || X="$BUILD_XCODE_PATH"
+          if [ -z "$X" ]; then
+            X=$(ls -d /Applications/Xcode_26*.app 2>/dev/null | sort -V | tail -1)
+            [ -n "$X" ] || X="$BUILD_XCODE_PATH"
+            # no iOS 27 SDK here: build without the few iOS 27-only UI extras
+            echo "EXTRA_SWIFT_CONDITIONS=NO_IOS27_SDK" >> $GITHUB_ENV
+          fi
           echo "Using $X"
           sudo xcode-select -s "$X"
           xcodebuild -version

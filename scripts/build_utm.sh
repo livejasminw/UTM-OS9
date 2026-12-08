@@ -98,7 +98,12 @@ if [ "$SDK" == "iphoneos" -a "$ARCH" == "arm64" ]; then
 else
     ARCHS_ARG="ARCHS=$ARCH"
 fi
-xcodebuild archive -archivePath "$OUTPUT" -scheme "$SCHEME" -destination "generic/platform=$PLATFORM" $ARCHS_ARG -configuration Release -skipPackagePluginValidation CODE_SIGNING_ALLOWED=NO $TEAM_IDENTIFIER_PREFIX
+# EXTRA_SWIFT_CONDITIONS: extra compilation conditions, e.g. NO_IOS27_SDK for older Xcode
+EXTRA_ARGS=()
+if [ -n "$EXTRA_SWIFT_CONDITIONS" ]; then
+    EXTRA_ARGS+=("SWIFT_ACTIVE_COMPILATION_CONDITIONS=\$(inherited) $EXTRA_SWIFT_CONDITIONS")
+fi
+xcodebuild archive -archivePath "$OUTPUT" -scheme "$SCHEME" -destination "generic/platform=$PLATFORM" $ARCHS_ARG -configuration Release -skipPackagePluginValidation CODE_SIGNING_ALLOWED=NO $TEAM_IDENTIFIER_PREFIX "${EXTRA_ARGS[@]}"
 BUILT_PATH=$(find $OUTPUT.xcarchive -name '*.app' -type d | head -1)
 # Only retain the target architecture to address < iOS 15 crash & save disk space
 if [ "$SDK" == "iphoneos" ]; then
