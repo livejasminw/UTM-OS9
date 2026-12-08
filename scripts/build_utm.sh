@@ -91,7 +91,14 @@ if [ ! -z "$TEAM_IDENTIFIER" ]; then
     TEAM_IDENTIFIER_PREFIX="TeamIdentifierPrefix=${TEAM_IDENTIFIER}."
 fi
 
-xcodebuild archive -archivePath "$OUTPUT" -scheme "$SCHEME" -destination "generic/platform=$PLATFORM" "ARCHS[sdk=$SDK*]=$ARCH" -configuration Release -skipPackagePluginValidation CODE_SIGNING_ALLOWED=NO $TEAM_IDENTIFIER_PREFIX
+# iphoneos device builds are arm64 by default; forcing ARCHS there also forces it on
+# build-tool plugins that run on the host (breaks on Intel build machines)
+if [ "$SDK" == "iphoneos" -a "$ARCH" == "arm64" ]; then
+    ARCHS_ARG=
+else
+    ARCHS_ARG="ARCHS=$ARCH"
+fi
+xcodebuild archive -archivePath "$OUTPUT" -scheme "$SCHEME" -destination "generic/platform=$PLATFORM" $ARCHS_ARG -configuration Release -skipPackagePluginValidation CODE_SIGNING_ALLOWED=NO $TEAM_IDENTIFIER_PREFIX
 BUILT_PATH=$(find $OUTPUT.xcarchive -name '*.app' -type d | head -1)
 # Only retain the target architecture to address < iOS 15 crash & save disk space
 if [ "$SDK" == "iphoneos" ]; then
