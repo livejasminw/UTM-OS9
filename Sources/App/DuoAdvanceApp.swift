@@ -110,6 +110,26 @@ struct LibraryView: View {
                 library.refresh()
             }
         }
+        .onAppear(perform: autoplay)
+    }
+
+    /// For automated tests: DUO_AUTOPLAY=ereader, program, or a game's name starts it at launch.
+    private func autoplay() {
+        guard playing == nil, let target = ProcessInfo.processInfo.environment["DUO_AUTOPLAY"] else {
+            return
+        }
+        NSLog("DuoAdvance autoplay: %@", target)
+        switch target {
+        case "ereader":
+            playing = library.launchEReader()
+        case "program":
+            playing = library.programs.first.map { library.launch($0) } ?? nil
+        default:
+            playing = library.games.first { $0.name == target }.map { library.launch($0) }
+        }
+        if playing == nil {
+            NSLog("DuoAdvance autoplay: nothing to start")
+        }
     }
 
     // MARK: Sections

@@ -10,6 +10,7 @@
 #include <mgba-util/vfs.h>
 
 #include <fcntl.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -21,7 +22,10 @@ struct MBEmu {
     bool ereader;
 };
 
+#define MBLOG(...) do { fprintf(stderr, "DuoAdvance bridge: " __VA_ARGS__); fputc(10, stderr); fflush(stderr); } while (0)
+
 MBEmu* mb_create(const char* romPath, const char* savePath, const char* biosPath) {
+    MBLOG("create rom=%s save=%s bios=%s", romPath, savePath ? savePath : "-", biosPath ? biosPath : "-");
     struct mCore* core = mCoreFind(romPath);
     if (!core) {
         return NULL;
@@ -31,6 +35,7 @@ MBEmu* mb_create(const char* romPath, const char* savePath, const char* biosPath
         return NULL;
     }
     mCoreInitConfig(core, NULL);
+    MBLOG("core init done");
 
     MBEmu* emu = calloc(1, sizeof(*emu));
     emu->core = core;
@@ -44,6 +49,7 @@ MBEmu* mb_create(const char* romPath, const char* savePath, const char* biosPath
         mb_destroy(emu);
         return NULL;
     }
+    MBLOG("ROM loaded");
     if (savePath) {
         struct VFile* save = VFileOpen(savePath, O_CREAT | O_RDWR);
         if (save && !core->loadSave(core, save)) {
@@ -57,11 +63,13 @@ MBEmu* mb_create(const char* romPath, const char* savePath, const char* biosPath
         }
     }
 
+    MBLOG("save/bios loaded");
     mCoreConfigSetDefaultValue(&core->config, "idleOptimization", "detect");
     mCoreConfigSetDefaultValue(&core->config, "useBios", biosPath ? "1" : "0");
     mCoreLoadConfig(core);
     core->reset(core);
 
+    MBLOG("reset done");
     struct mGameInfo info;
     memset(&info, 0, sizeof(info));
     core->getGameInfo(core, &info);

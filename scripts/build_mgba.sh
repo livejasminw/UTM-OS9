@@ -8,8 +8,14 @@ MGBA_COMMIT=c0cc8c24d12c43e1a5b36ff1aee52de10ba0dcc0
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 SRC="$ROOT/third_party/mgba"
-BUILD="$ROOT/build/mgba"
+# MGBA_SDK=iphonesimulator MGBA_ARCH=x86_64 MGBA_BUILD=build/mgba-sim builds for the simulator instead
+SDK="${MGBA_SDK:-iphoneos}"
+ARCH="${MGBA_ARCH:-arm64}"
+BUILD="$ROOT/${MGBA_BUILD:-build/mgba}"
 
+if [ -f "$SRC/.duoadvance-patched" ]; then
+    echo "mGBA source already fetched and patched"
+else
 if [ ! -d "$SRC/.git" ]; then
     rm -rf "$SRC"
     mkdir -p "$SRC"
@@ -20,11 +26,13 @@ git -C "$SRC" fetch -q --depth 1 origin "$MGBA_COMMIT"
 git -C "$SRC" checkout -q --force FETCH_HEAD
 
 python3 "$ROOT/scripts/patch_mgba.py" "$SRC"
+touch "$SRC/.duoadvance-patched"
+fi
 
 cmake -S "$SRC" -B "$BUILD" -G "Unix Makefiles" \
     -DCMAKE_SYSTEM_NAME=iOS \
-    -DCMAKE_OSX_SYSROOT=iphoneos \
-    -DCMAKE_OSX_ARCHITECTURES=arm64 \
+    -DCMAKE_OSX_SYSROOT="$SDK" \
+    -DCMAKE_OSX_ARCHITECTURES="$ARCH" \
     -DCMAKE_OSX_DEPLOYMENT_TARGET=16.0 \
     -DCMAKE_BUILD_TYPE=Release \
     -DLIBMGBA_ONLY=ON \

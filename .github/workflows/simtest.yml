@@ -1,0 +1,116 @@
+name: Simulator test
+# Runs the app in the iPhone simulator with homemade test ROMs (scripts/make_test_roms.py),
+# starts each kind of game and publishes the logs, screenshots and any crash reports as a release.
+on:
+  push:
+    branches: [ duoadvance ]
+    paths-ignore: [ '**.md' ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  simtest:
+    runs-on: macos-26-intel
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Select Xcode
+        run: |
+          X=$(ls -d /Applications/Xcode_2*.app | sort -V | tail -1)
+          echo "Using $X"
+          sudo xcode-select -s "$X"
+          xcodebuild -version
+
+      - name: Install tools
+        run: brew install xcodegen
+
+      - name: Cache mGBA (simulator)
+        id: mgba
+        uses: actions/cache@v4
+        with:
+          path: |
+            build/mgba-sim
+            third_party/mgba
+          key: mgba-sim-x86_64-${{ hashFiles('scripts/build_mgba.sh', 'scripts/patch_mgba.py') }}
+
+      - name: Build mGBA for the simulator
+        if: steps.mgba.outputs.cache-hit != 'true'
+        env:
+          MGBA_SDK: iphonesimulator
+          MGBA_ARCH: x86_64
+          MGBA_BUILD: build/mgba-sim
+        run: ./scripts/build_mgba.sh
+
+      - name: Build app for the simulator
+        run: |
+          xcodegen generate
+          set -o pipefail
+          xcodebuild -scheme DuoAdvance -sdk iphonesimulator -configuration Debug \
+            -derivedDataPath build/dd-sim \
+            ARCHS=x86_64 ONLY_ACTIVE_ARCH=NO CODE_SIGNING_ALLOWED=NO \
+            LIBRARY_SEARCH_PATHS="$PWD/build/mgba-sim" \
+            HEADER_SEARCH_PATHS="$PWD/third_party/mgba/include $PWD/build/mgba-sim/include" \
+            build 2>&1 | tee build/xcodebuild-sim.log | grep -E "error:|warning: unre|BUILD" || true
+          test -d "build/dd-sim/Build/Products/Debug-iphonesimulator/Duo Advance.app"
+
+      - name: Run test games in the simulator
+        run: |
+          mkdir -p results
+          python3 scripts/make_test_roms.py testroms
+          UDID=$(xcrun simctl list devices available -j | python3 -c '
+          import json,sys
+          d=json.load(sys.stdin)["devices"]
+          for rt in sorted(d, reverse=True):
+              if "iOS" in rt:
+                  for dev in d[rt]:
+                      if dev["name"].startswith("iPhone"):
+                          print(dev["udid"]); sys.exit()
+          ')
+          echo "Simulator: $UDID"
+          xcrun simctl boot "$UDID" || true
+          xcrun simctl bootstatus "$UDID" -b
+          APP="build/dd-sim/Build/Products/Debug-iphonesimulator/Duo Advance.app"
+          BID=app.duoadvance.DuoAdvance
+          xcrun simctl install "$UDID" "$APP"
+          DATA=$(xcrun simctl get_app_container "$UDID" $BID data)
+          mkdir -p "$DATA/Documents"
+          cp testroms/* "$DATA/Documents/"
+          for CASE in "Test Game" "Test GB" ereader program; do
+            SAFE=$(echo "$CASE" | tr ' ' '_')
+            echo "=== $CASE ===" | tee -a results/summary.txt
+            SIMCTL_CHILD_DUO_AUTOPLAY="$CASE" xcrun simctl launch --console-pty --terminate-running-process "$UDID" $BID > "results/log_$SAFE.txt" 2>&1 &
+            LPID=$!
+            sleep 25
+            xcrun simctl io "$UDID" screenshot "results/shot_$SAFE.png" || true
+            if xcrun simctl spawn "$UDID" launchctl list | grep -q "$BID"; then
+              echo "still running after 25 s" | tee -a results/summary.txt
+            else
+              echo "NOT RUNNING (crashed or quit)" | tee -a results/summary.txt
+            fi
+            grep -a "DuoAdvance" "results/log_$SAFE.txt" | tail -12 | tee -a results/summary.txt || true
+            xcrun simctl terminate "$UDID" $BID || true
+            sleep 2
+            kill $LPID 2>/dev/null || true
+          done
+          echo "=== files in Documents ===" >> results/summary.txt
+          (cd "$DATA/Documents" && find . -type f | sort) >> results/summary.txt
+          for f in ~/Library/Logs/DiagnosticReports/*Duo*; do
+            [ -e "$f" ] && cp "$f" results/
+          done
+          ls -l results
+
+      - name: Publish results
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p results
+          [ -f build/xcodebuild-sim.log ] && tail -300 build/xcodebuild-sim.log > results/xcodebuild-sim-tail.txt
+          cd results
+          for f in *.ips; do [ -e "$f" ] && mv "$f" "${f// /_}.txt"; done
+          TAG="duoadvance-simtest-${{ github.run_number }}"
+          gh release create "$TAG" * --repo "${{ github.repository }}" --target "${{ github.sha }}" \
+            --title "Duo Advance simulator test ${{ github.run_number }}" --notes "Test results with homemade ROMs." --prerelease

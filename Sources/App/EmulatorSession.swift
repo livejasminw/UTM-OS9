@@ -84,6 +84,7 @@ final class EmulatorSession: ObservableObject {
                 return mb_create(rom, save, nil)
             }
         }
+        NSLog("DuoAdvance: mb_create(%@, %@) -> %@", request.rom.lastPathComponent, request.save.lastPathComponent, made == nil ? "nil" : "ok")
         guard let created = made else {
             failed = true
             return
@@ -97,6 +98,7 @@ final class EmulatorSession: ObservableObject {
         }
         observeControllers()
         running = true
+        NSLog("DuoAdvance: started, ereader=%ld gba=%ld rate=%u fps=%.2f", isEReader ? 1 : 0, isGBA ? 1 : 0, mb_audio_rate(created), mb_frame_rate(created))
         let thread = Thread { [weak self] in
             self?.runLoop()
         }
@@ -137,6 +139,7 @@ final class EmulatorSession: ObservableObject {
         let period = 1.0 / mb_frame_rate(emu)
         var next = CACurrentMediaTime()
         var samples = [Int16](repeating: 0, count: 8192 * 2)
+        var frames = 0
 
         while true {
             lock.lock()
@@ -158,6 +161,10 @@ final class EmulatorSession: ObservableObject {
                 mb_read_audio(emu, buffer.baseAddress, 8192)
             }
             lock.unlock()
+            frames += 1
+            if frames == 1 || frames == 600 {
+                NSLog("DuoAdvance: frame %ld ok, %ld audio frames", frames, count)
+            }
 
             if !fast {
                 audio.push(samples, frames: count)
