@@ -60,7 +60,10 @@ jobs:
             LIBRARY_SEARCH_PATHS="$PWD/build/mgba-sim" \
             HEADER_SEARCH_PATHS="$PWD/third_party/mgba/include $PWD/build/mgba-sim/include" \
             build 2>&1 | tee build/xcodebuild-sim.log | grep -E "error:|warning: unre|BUILD" || true
-          test -d "build/dd-sim/Build/Products/Debug-iphonesimulator/Duo Advance.app"
+          if [ ! -f "build/dd-sim/Build/Products/Debug-iphonesimulator/Duo Advance.app/Duo Advance" ]; then
+            echo "::error title=App build failed::$( (grep -E "error:|Undefined symbol|ld: " build/xcodebuild-sim.log | sort -u | head -40; echo ---; tail -25 build/xcodebuild-sim.log) | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}')"
+            exit 1
+          fi
 
       - name: Run test games in the simulator
         run: |

@@ -55,7 +55,10 @@ jobs:
           xcodebuild -project DuoAdvance.xcodeproj -scheme DuoAdvance -configuration Release \
             -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build/dd \
             CODE_SIGNING_ALLOWED=NO build | tee build/xcodebuild.log | grep -E "error:|warning: .*Swift|BUILD (SUCCEEDED|FAILED)" || true
-          test -d "build/dd/Build/Products/Release-iphoneos/Duo Advance.app"
+          if [ ! -f "build/dd/Build/Products/Release-iphoneos/Duo Advance.app/Duo Advance" ]; then
+            echo "::error title=App build failed::$( (grep -E "error:|Undefined symbol|ld: " build/xcodebuild.log | sort -u | head -40; echo ---; tail -25 build/xcodebuild.log) | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}')"
+            exit 1
+          fi
 
       - name: Package IPA
         run: |
