@@ -78,7 +78,7 @@ struct PlayerView: View {
             }
             .environmentObject(library)
         }
-        .sheet(isPresented: $showingScanner, onDismiss: { session.paused = false }) {
+        .fullScreenCover(isPresented: $showingScanner, onDismiss: { session.paused = false }) {
             CardScannerView { url in
                 showingScanner = false
                 session.insertCard(url)

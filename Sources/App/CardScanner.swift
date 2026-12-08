@@ -93,11 +93,66 @@ final class CameraController: NSObject, ObservableObject, AVCapturePhotoCaptureD
             setTorch(torchOn)
         }
     }
+    /// The zoom as the Camera app shows it (1× is the main lens).
+    @Published private(set) var displayZoom: CGFloat = 1
+    /// Zoom presets in display units that this camera can reach.
+    @Published private(set) var zoomPresets: [CGFloat] = []
     var onPhoto: ((UIImage) -> Void)?
 
     private let output = AVCapturePhotoOutput()
     private var device: AVCaptureDevice?
     private let queue = DispatchQueue(label: "camera")
+    private var zoomFactor: CGFloat = 1
+    private var minZoom: CGFloat = 1
+    private var maxZoom: CGFloat = 1
+    private var displayMultiplier: CGFloat = 1
+    private weak var previewLayer: AVCaptureVideoPreviewLayer?
+    /// An AVCaptureDevice.RotationCoordinator on iOS 17 and later. It keeps the picture upright from the
+    /// camera's real position, which a mapping from the screen orientation gets wrong on some devices.
+    private var rotationCoordinator: AnyObject?
+    private var rotationObservation: NSKeyValueObservation?
+
+    /// True once the rotation coordinator turns the preview, so the view doesn't do it as well.
+    var rotatesPreview: Bool {
+        rotationCoordinator != nil
+    }
+
+    /// Called by the preview view (on the main thread) once its layer exists.
+    func attach(_ layer: AVCaptureVideoPreviewLayer) {
+        previewLayer = layer
+        setUpRotation()
+    }
+
+    private func setUpRotation() {
+        guard #available(iOS 17, *), rotationCoordinator == nil, let device, let previewLayer else {
+            return
+        }
+        let coordinator = AVCaptureDevice.RotationCoordinator(device: device, previewLayer: previewLayer)
+        rotationCoordinator = coordinator
+        rotationObservation = coordinator.observe(\.videoRotationAngleForHorizonLevelPreview, options: [.initial, .new]) { [weak self] coordinator, _ in
+            let angle = coordinator.videoRotationAngleForHorizonLevelPreview
+            DispatchQueue.main.async {
+                guard let connection = self?.previewLayer?.connection, connection.isVideoRotationAngleSupported(angle) else {
+                    return
+                }
+                connection.videoRotationAngle = angle
+            }
+        }
+    }
+
+    /// Sets the zoom in display units (1× is the main lens), within what the camera allows.
+    func setZoom(display: CGFloat) {
+        let factor = min(max(display / displayMultiplier, minZoom), maxZoom)
+        displayZoom = factor * displayMultiplier
+        queue.async {
+            self.zoomFactor = factor
+            guard let device = self.device, (try? device.lockForConfiguration()) != nil else {
+                return
+            }
+            device.videoZoomFactor = factor
+            device.unlockForConfiguration()
+        }
+    }
 
     func start() {
         AVCaptureDevice.requestAccess(for: .video) { granted in
@@ -148,12 +203,32 @@ final class CameraController: NSObject, ObservableObject, AVCapturePhotoCaptureD
                 if device.isFocusModeSupported(.continuousAutoFocus) {
                     device.focusMode = .continuousAutoFocus
                 }
+                // Start on the main lens rather than the ultra wide, so the strip shows large. Close up,
+                // the camera switches to its macro lens by itself, as in the Camera app.
+                let switchOvers = device.virtualDeviceSwitchOverVideoZoomFactors.map { CGFloat($0.doubleValue) }
+                let main = switchOvers.first ?? 1
+                minZoom = device.minAvailableVideoZoomFactor
+                maxZoom = min(device.maxAvailableVideoZoomFactor, main * 10)
+                displayMultiplier = 1 / main
+                if #available(iOS 18, *) {
+                    displayMultiplier = device.displayVideoZoomFactorMultiplier
+                }
+                zoomFactor = min(max(main, minZoom), maxZoom)
+                device.videoZoomFactor = zoomFactor
                 device.unlockForConfiguration()
+            }
+            let multiplier = displayMultiplier
+            let presets = [0.5, 1, 2, 3, 5].map { CGFloat($0) }.filter { $0 / multiplier >= minZoom - 0.001 && $0 / multiplier <= maxZoom + 0.001 }
+            let current = zoomFactor * multiplier
+            DispatchQueue.main.async {
+                self.zoomPresets = presets
+                self.displayZoom = current
             }
         }
         session.startRunning()
         DispatchQueue.main.async {
             self.ready = true
+            self.setUpRotation()
         }
     }
 
@@ -164,9 +239,17 @@ final class CameraController: NSObject, ObservableObject, AVCapturePhotoCaptureD
     }
 
     func capture(orientation: UIInterfaceOrientation) {
+        var angle: CGFloat?
+        if #available(iOS 17, *), let coordinator = rotationCoordinator as? AVCaptureDevice.RotationCoordinator {
+            angle = coordinator.videoRotationAngleForHorizonLevelCapture
+        }
         queue.async {
             if let connection = self.output.connection(with: .video) {
-                CameraController.orient(connection, to: orientation)
+                if #available(iOS 17, *), let angle, connection.isVideoRotationAngleSupported(angle) {
+                    connection.videoRotationAngle = angle
+                } else {
+                    CameraController.orient(connection, to: orientation)
+                }
             }
             let settings = AVCapturePhotoSettings()
             settings.maxPhotoDimensions = self.output.maxPhotoDimensions
@@ -245,6 +328,9 @@ final class CameraPreviewUIView: UIView {
     }
 
     var onTapDevicePoint: ((CGPoint) -> Void)?
+    /// Pinch scale since the pinch began, and whether it just began
+    var onPinch: ((CGFloat, Bool) -> Void)?
+    weak var camera: CameraController?
 
     var interfaceOrientation: UIInterfaceOrientation {
         window?.windowScene?.interfaceOrientation ?? .portrait
@@ -254,6 +340,13 @@ final class CameraPreviewUIView: UIView {
         super.init(frame: frame)
         previewLayer.videoGravity = .resizeAspectFill
         addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(tapped(_:))))
+        addGestureRecognizer(UIPinchGestureRecognizer(target: self, action: #selector(pinched(_:))))
+    }
+
+    @objc private func pinched(_ gesture: UIPinchGestureRecognizer) {
+        if gesture.state == .began || gesture.state == .changed {
+            onPinch?(gesture.scale, gesture.state == .began)
+        }
     }
 
     required init?(coder: NSCoder) {
@@ -262,7 +355,7 @@ final class CameraPreviewUIView: UIView {
 
     override func layoutSubviews() {
         super.layoutSubviews()
-        if let connection = previewLayer.connection {
+        if camera?.rotatesPreview != true, let connection = previewLayer.connection {
             CameraController.orient(connection, to: interfaceOrientation)
         }
     }
@@ -279,7 +372,16 @@ struct CameraPreview: UIViewRepresentable {
     func makeUIView(context: Context) -> CameraPreviewUIView {
         let view = CameraPreviewUIView()
         view.previewLayer.session = camera.session
+        view.camera = camera
         view.onTapDevicePoint = { camera.focus(at: $0) }
+        var pinchStart: CGFloat = 1
+        view.onPinch = { scale, began in
+            if began {
+                pinchStart = camera.displayZoom
+            }
+            camera.setZoom(display: pinchStart * scale)
+        }
+        camera.attach(view.previewLayer)
         return view
     }
 
@@ -316,8 +418,8 @@ struct CardScannerView: View {
 
     /// The guide box, as a fraction of the preview: wide and thin like the dot strip
     private func guideRect(in size: CGSize) -> CGRect {
-        let width = size.width * 0.92
-        let height = max(width / 13, 28)
+        let width = size.width * 0.94
+        let height = max(width / 11, 36)
         return CGRect(x: (size.width - width) / 2, y: (size.height - height) / 2, width: width, height: height)
     }
 
@@ -427,7 +529,7 @@ struct CardScannerView: View {
                     .position(x: guide.midX, y: guide.midY)
                     .allowsHitTesting(false)
                 VStack {
-                    Text("Line up the dot strip inside the yellow box. Hold steady and close enough that the strip fills the box; tap to focus.")
+                    Text("Fill the yellow box with the dot strip. Pinch or pick a zoom, tap to focus.")
                         .font(.footnote)
                         .multilineTextAlignment(.center)
                         .foregroundStyle(.white)
@@ -435,6 +537,23 @@ struct CardScannerView: View {
                         .background(.black.opacity(0.5), in: RoundedRectangle(cornerRadius: 10))
                         .padding()
                     Spacer()
+                    if camera.zoomPresets.count > 1 {
+                        HStack(spacing: 10) {
+                            ForEach(camera.zoomPresets, id: \.self) { preset in
+                                let selected = abs(camera.displayZoom - preset) < 0.05
+                                Button {
+                                    camera.setZoom(display: preset)
+                                } label: {
+                                    Text(selected ? String(format: "%g×", (camera.displayZoom * 10).rounded() / 10) : String(format: "%g", preset))
+                                        .font(.footnote.bold())
+                                        .foregroundStyle(selected ? Color.yellow : Color.white)
+                                        .frame(width: 40, height: 40)
+                                        .background(.black.opacity(0.5), in: Circle())
+                                }
+                            }
+                        }
+                        .padding(.bottom, 12)
+                    }
                     HStack(spacing: 40) {
                         Button {
                             camera.torchOn.toggle()

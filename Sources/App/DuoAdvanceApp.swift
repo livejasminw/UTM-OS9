@@ -82,7 +82,7 @@ struct LibraryView: View {
             PlayerView(request: request, stateURL: library.stateURL(for: request), biosURL: library.biosURL)
                 .environmentObject(library)
         }
-        .sheet(isPresented: $scanning) {
+        .fullScreenCover(isPresented: $scanning) {
             CardScannerView()
                 .environmentObject(library)
         }

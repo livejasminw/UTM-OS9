@@ -32,6 +32,9 @@ final class EmulatorSession: ObservableObject {
             lock.lock()
             pausedFlag = paused
             lock.unlock()
+            if !paused {
+                audio.resume()
+            }
         }
     }
     @Published var fastForward = false {
@@ -340,6 +343,7 @@ final class AudioOutput {
     private var readIndex = 0
     private var available = 0
     private var maxBuffered = 4096
+    private var observers: [NSObjectProtocol] = []
 
     func start(sampleRate: Double) {
         guard sampleRate > 0, let format = AVAudioFormat(standardFormatWithSampleRate: sampleRate, channels: 2) else {
@@ -361,6 +365,27 @@ final class AudioOutput {
         self.node = node
         engine.attach(node)
         engine.connect(node, to: engine.mainMixerNode, format: format)
+        startEngine()
+        // iOS stops the engine after a call, an alarm or a headphone change; start it again
+        let center = NotificationCenter.default
+        observers.append(center.addObserver(forName: .AVAudioEngineConfigurationChange, object: engine, queue: .main) { [weak self] _ in
+            duoLog("audio configuration changed, restarting")
+            self?.startEngine()
+        })
+        observers.append(center.addObserver(forName: AVAudioSession.interruptionNotification, object: nil, queue: .main) { [weak self] note in
+            let type = (note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt).flatMap(AVAudioSession.InterruptionType.init)
+            if type == .ended {
+                duoLog("audio interruption ended, restarting")
+                self?.startEngine()
+            }
+        })
+    }
+
+    private func startEngine() {
+        guard node != nil, !engine.isRunning else {
+            return
+        }
+        try? AVAudioSession.sharedInstance().setActive(true)
         do {
             try engine.start()
         } catch {
@@ -368,7 +393,14 @@ final class AudioOutput {
         }
     }
 
+    /// Call when the app comes back to the front, in case the engine was stopped meanwhile.
+    func resume() {
+        startEngine()
+    }
+
     func stop() {
+        observers.forEach(NotificationCenter.default.removeObserver)
+        observers = []
         engine.stop()
         if let node {
             engine.detach(node)
