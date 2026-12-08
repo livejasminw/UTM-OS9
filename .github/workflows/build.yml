@@ -3,7 +3,7 @@ name: Build IPA
 # Install it with iloader or SideStore, which sign it with your Apple ID.
 on:
   push:
-    branches: [ main ]
+    branches: [ main, duoadvance ]
     paths-ignore: [ '**.md' ]
   workflow_dispatch:
 
