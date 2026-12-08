@@ -12,9 +12,9 @@ on:
         required: true
         default: 'false'
       runner:
-        description: 'Runner image (macos-15-intel, macos-15 or macos-26)'
+        description: 'Runner image (macos-26-intel, macos-26, ...)'
         required: false
-        default: 'macos-15-intel'
+        default: 'macos-26-intel'
 
 concurrency:
   group: os9-ios-${{ github.ref }}
@@ -33,7 +33,7 @@ jobs:
   build:
     name: Build dependencies, app and IPA
     # arm64 (Apple silicon) hosted runners kept failing to be acquired; Intel runners still cross-build iOS
-    runs-on: ${{ github.event.inputs.runner || 'macos-15-intel' }}
+    runs-on: ${{ github.event.inputs.runner || 'macos-26-intel' }}
     timeout-minutes: 360
     steps:
       - name: Checkout
@@ -42,8 +42,9 @@ jobs:
           submodules: recursive
       - name: Setup Xcode
         run: |
-          # use the newest Xcode 26 on the image if there is one (UTM targets the iOS 26 SDK)
-          X=$(ls -d /Applications/Xcode_26*.app 2>/dev/null | sort -V | tail -1)
+          # UTM needs the iOS 27 SDK: use the newest Xcode 27 (or newer) on the image
+          ls -d /Applications/Xcode*.app
+          X=$(ls -d /Applications/Xcode_2[7-9]*.app 2>/dev/null | sort -V | tail -1)
           [ -n "$X" ] || X="$BUILD_XCODE_PATH"
           echo "Using $X"
           sudo xcode-select -s "$X"
