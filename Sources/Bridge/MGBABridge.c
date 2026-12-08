@@ -1,5 +1,7 @@
 #include "MGBABridge.h"
 
+// Must come first: the exact feature switches libmgba was built with (see scripts/build_mgba.sh)
+#include <mgba/duo-defines.h>
 #include <mgba/flags.h>
 #include <mgba/core/config.h>
 #include <mgba/core/core.h>
