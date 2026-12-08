@@ -24,8 +24,10 @@ env:
   SEGMENT_DOWNLOAD_TIMEOUT_MINS: 60
 
 jobs:
-  sysroot:
-    name: Build dependencies (QEMU, ios-tci)
+  # One job on one runner: macOS arm64 runners are scarce, and a second job
+  # waiting for its own machine has been cancelled after 15 minutes twice.
+  build:
+    name: Build dependencies, app and IPA
     runs-on: macos-26
     timeout-minutes: 360
     steps:
@@ -36,14 +38,13 @@ jobs:
       - name: Setup Xcode
         run: |
           [[ "$(xcode-select -p)" == "$BUILD_XCODE_PATH"* ]] || sudo xcode-select -s "$BUILD_XCODE_PATH"
-      - name: Check cache
+      - name: Restore dependencies
         id: cache
         uses: actions/cache/restore@v4
         with:
           path: ./sysroot-${{ env.PLATFORM }}-${{ env.ARCH }}
           key: ${{ env.PLATFORM }}-${{ env.ARCH }}-${{ hashFiles('scripts/build_dependencies.sh', 'scripts/fixup.sh') }}-${{ hashFiles('patches/**') }}
           restore-keys: ${{ env.PLATFORM }}-${{ env.ARCH }}-${{ hashFiles('scripts/build_dependencies.sh', 'scripts/fixup.sh') }}-${{ hashFiles('patches/**') }}
-          lookup-only: true
       - name: Install requirements
         if: steps.cache.outputs.cache-matched-key == '' || github.event.inputs.rebuild_sysroot == 'true'
         run: |
@@ -60,34 +61,13 @@ jobs:
           ./scripts/build_dependencies.sh -p "$PLATFORM" -a "$ARCH"
         env:
           NCPU: '1' # TCI build runs out of memory with more jobs
-      - name: Save cache
+      - name: Save dependencies
         if: steps.cache.outputs.cache-matched-key == '' || github.event.inputs.rebuild_sysroot == 'true'
         uses: actions/cache/save@v4
         with:
           path: ./sysroot-${{ env.PLATFORM }}-${{ env.ARCH }}
           key: ${{ env.PLATFORM }}-${{ env.ARCH }}-${{ hashFiles('scripts/build_dependencies.sh', 'scripts/fixup.sh') }}-${{ hashFiles('patches/**') }}-${{ github.run_id }}
           upload-chunk-size: 1048576
-
-  app:
-    name: Build app and package IPA
-    runs-on: macos-26
-    needs: sysroot
-    timeout-minutes: 120
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-        with:
-          submodules: recursive
-      - name: Restore dependencies
-        uses: actions/cache/restore@v4
-        with:
-          path: ./sysroot-${{ env.PLATFORM }}-${{ env.ARCH }}
-          key: ${{ env.PLATFORM }}-${{ env.ARCH }}-${{ hashFiles('scripts/build_dependencies.sh', 'scripts/fixup.sh') }}-${{ hashFiles('patches/**') }}
-          restore-keys: ${{ env.PLATFORM }}-${{ env.ARCH }}-${{ hashFiles('scripts/build_dependencies.sh', 'scripts/fixup.sh') }}-${{ hashFiles('patches/**') }}
-          fail-on-cache-miss: true
-      - name: Setup Xcode
-        run: |
-          [[ "$(xcode-select -p)" == "$BUILD_XCODE_PATH"* ]] || sudo xcode-select -s "$BUILD_XCODE_PATH"
       - name: Build app
         run: ./scripts/build_utm.sh -k iphoneos -s iOS-SE -a "$ARCH" -o UTM
       - name: Install ldid
