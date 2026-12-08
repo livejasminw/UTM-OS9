@@ -176,7 +176,10 @@ final class EmulatorSession: ObservableObject {
 
             if !fast {
                 audio.push(samples, frames: count)
-                next += period
+                // The game's clock and the speaker's drift apart a little. Instead of dropping or running
+                // out of sound, run a touch slower when sound piles up and a touch faster when it runs low.
+                let error = audio.fillError
+                next += period * (1 + min(max(error * 0.02, -0.02), 0.02))
                 let now = CACurrentMediaTime()
                 if next > now {
                     Thread.sleep(forTimeInterval: next - now)
@@ -342,14 +345,22 @@ final class AudioOutput {
     private var ring = [Int16](repeating: 0, count: 32768 * 2)
     private var readIndex = 0
     private var available = 0
-    private var maxBuffered = 4096
+    /// How much sound to keep queued: enough to ride out a late frame, little enough to feel immediate.
+    private var targetBuffered = 2048
+    private var maxBuffered = 8192
+    /// False until enough sound is queued to start, and again after running dry.
+    private var primed = false
+    private var lastLeft: Float = 0
+    private var lastRight: Float = 0
     private var observers: [NSObjectProtocol] = []
 
     func start(sampleRate: Double) {
         guard sampleRate > 0, let format = AVAudioFormat(standardFormatWithSampleRate: sampleRate, channels: 2) else {
             return
         }
-        maxBuffered = Int(sampleRate * 0.12)
+        targetBuffered = Int(sampleRate * 0.06)
+        maxBuffered = Int(sampleRate * 0.25)
+        try? AVAudioSession.sharedInstance().setPreferredIOBufferDuration(0.01)
         try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .default, options: [.mixWithOthers])
         try? AVAudioSession.sharedInstance().setActive(true)
         let node = AVAudioSourceNode(format: format) { [weak self] _, _, frameCount, bufferList -> OSStatus in
@@ -421,29 +432,52 @@ final class AudioOutput {
             writeIndex = (writeIndex + 1) % capacity
         }
         available = min(available + frames, capacity)
-        // keep latency low: drop the oldest audio if the device falls behind
+        // only if the game got far ahead (after a stall), skip back to the normal amount
         if available > maxBuffered {
-            let drop = available - maxBuffered / 2
+            let drop = available - targetBuffered
             readIndex = (readIndex + drop) % capacity
             available -= drop
         }
         lock.unlock()
     }
 
+    /// How far the queued sound is from the target, as a fraction of it: above 0 means too much.
+    var fillError: Double {
+        lock.lock()
+        let level = available
+        let target = targetBuffered
+        lock.unlock()
+        return Double(level - target) / Double(max(target, 1))
+    }
+
     private func pull(left: UnsafeMutablePointer<Float>, right: UnsafeMutablePointer<Float>, frames: Int) {
         lock.lock()
         let capacity = ring.count / 2
-        let n = min(frames, available)
+        if !primed && available >= targetBuffered / 2 {
+            primed = true
+        }
+        let n = primed ? min(frames, available) : 0
         for i in 0 ..< n {
             left[i] = Float(ring[readIndex * 2]) / 32768
             right[i] = Float(ring[readIndex * 2 + 1]) / 32768
             readIndex = (readIndex + 1) % capacity
         }
         available -= n
+        if n < frames {
+            // ran dry: wait for a little sound to queue up again before playing
+            primed = false
+        }
         lock.unlock()
+        if n > 0 {
+            lastLeft = left[n - 1]
+            lastRight = right[n - 1]
+        }
+        // fade out instead of cutting to silence, which would click
         for i in n ..< frames {
-            left[i] = 0
-            right[i] = 0
+            lastLeft *= 0.995
+            lastRight *= 0.995
+            left[i] = lastLeft
+            right[i] = lastRight
         }
     }
 }
