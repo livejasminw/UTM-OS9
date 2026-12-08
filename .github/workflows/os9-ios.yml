@@ -11,6 +11,10 @@ on:
         description: 'Force rebuild of the dependencies (QEMU etc.)?'
         required: true
         default: 'false'
+      runner:
+        description: 'Runner image (macos-15 or macos-26)'
+        required: false
+        default: 'macos-15'
 
 concurrency:
   group: os9-ios-${{ github.ref }}
@@ -28,7 +32,8 @@ jobs:
   # waiting for its own machine has been cancelled after 15 minutes twice.
   build:
     name: Build dependencies, app and IPA
-    runs-on: macos-26
+    # macos-26 arm64 hosted runners kept failing to be acquired; macos-15 has more capacity
+    runs-on: ${{ github.event.inputs.runner || 'macos-15' }}
     timeout-minutes: 360
     steps:
       - name: Checkout
@@ -37,7 +42,12 @@ jobs:
           submodules: recursive
       - name: Setup Xcode
         run: |
-          [[ "$(xcode-select -p)" == "$BUILD_XCODE_PATH"* ]] || sudo xcode-select -s "$BUILD_XCODE_PATH"
+          # use the newest Xcode 26 on the image if there is one (UTM targets the iOS 26 SDK)
+          X=$(ls -d /Applications/Xcode_26*.app 2>/dev/null | sort -V | tail -1)
+          [ -n "$X" ] || X="$BUILD_XCODE_PATH"
+          echo "Using $X"
+          sudo xcode-select -s "$X"
+          xcodebuild -version
       - name: Restore dependencies
         id: cache
         uses: actions/cache/restore@v4
