@@ -114,7 +114,7 @@ MBEmu* mb_create(const char* romPath, const char* savePath, const char* biosPath
     struct mGameInfo info;
     memset(&info, 0, sizeof(info));
     core->getGameInfo(core, &info);
-    emu->ereader = core->platform(core) == mPLATFORM_GBA && strncmp(info.code, "PSA", 3) == 0;
+    emu->ereader = core->platform(core) == mPLATFORM_GBA && (strncmp(info.code, "PSA", 3) == 0 || strncmp(info.code, "PEAJ", 4) == 0);
     return emu;
 }
 

@@ -26,6 +26,7 @@ struct LibraryView: View {
     @State private var renaming: URL?
     @State private var newName = ""
     @State private var showingHelp = false
+    @State private var choosingFor: EReaderItem?
 
     private static let importTypes: [UTType] = {
         var types: [UTType] = [.data, .image]
@@ -100,6 +101,20 @@ struct LibraryView: View {
                 renaming = nil
             }
         }
+        .confirmationDialog("Which e-Reader?", isPresented: Binding(get: { choosingFor != nil }, set: { if !$0 { choosingFor = nil } }),
+                            titleVisibility: .visible, presenting: choosingFor) { item in
+            ForEach(library.ereaders) { reader in
+                Button(reader.name) {
+                    choosingFor = nil
+                    start(item, on: reader)
+                }
+            }
+            Button("Cancel", role: .cancel) {
+                choosingFor = nil
+            }
+        } message: { item in
+            Text("\u{201C}\(item.title)\u{201D} only works in an e-Reader from the same region as the card. Japanese cards made for the e-Reader+ need the Card e-Reader+.")
+        }
         .alert("Library", isPresented: Binding(get: { library.message != nil }, set: { if !$0 { library.message = nil } })) {
             Button("OK", role: .cancel) {}
         } message: {
@@ -122,6 +137,8 @@ struct LibraryView: View {
         switch target {
         case "ereader":
             playing = library.launchEReader()
+        case "ereader-jp":
+            playing = library.ereaders.first { $0.isJapanese }.flatMap { library.launchEReader($0) }
         case "program":
             playing = library.programs.first.map { library.launch($0) } ?? nil
         default:
@@ -132,19 +149,60 @@ struct LibraryView: View {
         }
     }
 
+    // MARK: Choosing an e-Reader
+
+    enum EReaderItem {
+        case card(URL)
+        case program(ProgramEntry)
+
+        var title: String {
+            switch self {
+            case .card(let url):
+                return url.deletingPathExtension().lastPathComponent
+            case .program(let program):
+                return program.title
+            }
+        }
+    }
+
+    /// Opens a card or stored program, asking which e-Reader to use when there is more than one.
+    private func open(_ item: EReaderItem) {
+        if library.ereaders.isEmpty {
+            library.message = "Add your e-Reader ROM first."
+        } else if library.ereaders.count == 1 {
+            start(item, on: library.ereaders[0])
+        } else {
+            choosingFor = item
+        }
+    }
+
+    private func start(_ item: EReaderItem, on reader: EReaderEntry) {
+        switch item {
+        case .card(let url):
+            playing = library.launchEReader(reader, card: url)
+        case .program(let program):
+            playing = library.launch(program, on: reader)
+        }
+    }
+
     // MARK: Sections
 
     private var ereaderSection: some View {
         Section {
-            if library.ereaderROM != nil {
-                Button {
-                    playing = library.launchEReader()
-                } label: {
-                    row("e-Reader", detail: "Scan cards and play stored programs", icon: "rectangle.and.text.magnifyingglass")
+            if !library.ereaders.isEmpty {
+                ForEach(library.ereaders) { reader in
+                    Button {
+                        playing = library.launchEReader(reader)
+                    } label: {
+                        row(reader.name, detail: "Scan cards and play stored programs", icon: "rectangle.and.text.magnifyingglass")
+                    }
+                    .contextMenu {
+                        deleteButton(reader.url)
+                    }
                 }
                 ForEach(library.programs) { program in
                     Button {
-                        playing = library.launch(program)
+                        open(.program(program))
                     } label: {
                         row(program.title, detail: program.fileName, icon: "gamecontroller")
                     }
@@ -174,12 +232,9 @@ struct LibraryView: View {
         Section("e-Reader Cards") {
             ForEach(library.cards) { card in
                 Button {
-                    playing = library.launchEReader(card: card.url)
-                    if playing == nil {
-                        library.message = "Add your e-Reader ROM first."
-                    }
+                    open(.card(card.url))
                 } label: {
-                    row(card.name, detail: "Opens the e-Reader with this card in the reader", icon: "rectangle.on.rectangle")
+                    row(card.name, detail: "Opens an e-Reader with this card in the reader", icon: "rectangle.on.rectangle")
                 }
                 .contextMenu {
                     renameButton(card.url, current: card.name)
@@ -263,6 +318,7 @@ struct HelpView: View {
                 }
                 Section("e-Reader") {
                     Text("Add the e-Reader ROM dumped from your cartridge. Saves holding a stored program, such as an e-Reader mini-game, appear in the e-Reader section and open straight into that program.")
+                    Text("You can add e-Readers from different regions, such as the US e-Reader and the Japanese Card e-Reader+. Cards only work in an e-Reader of their own region, so you're asked which one to use when you open a card.")
                     Text("To use a card, tap it in e-Reader Cards, or choose Insert e-Reader Card from the in-game menu, then pick Scan Card in the e-Reader.")
                 }
                 Section("Scanning cards") {

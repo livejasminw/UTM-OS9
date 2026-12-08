@@ -25,6 +25,32 @@ struct ProgramEntry: Identifiable, Hashable {
     let fileName: String
 }
 
+/// An e-Reader ROM. Cards only work in an e-Reader of their own region.
+struct EReaderEntry: Identifiable, Hashable {
+    var id: URL { url }
+    let url: URL
+    let code: String
+
+    static let names: [String: String] = [
+        "PSAE": "e-Reader (USA)",
+        "PSAP": "e-Reader (Europe)",
+        "PSAJ": "Card e-Reader (Japan)",
+        "PEAJ": "Card e-Reader+ (Japan)",
+    ]
+
+    var name: String {
+        Self.names[code] ?? "e-Reader"
+    }
+
+    var isJapanese: Bool {
+        code.hasSuffix("J")
+    }
+
+    var order: Int {
+        ["PSAE", "PSAP", "PEAJ", "PSAJ"].firstIndex(of: code) ?? 9
+    }
+}
+
 struct CardEntry: Identifiable, Hashable {
     var id: URL { url }
     let url: URL
@@ -39,8 +65,12 @@ final class Library: ObservableObject {
     @Published private(set) var games: [GameEntry] = []
     @Published private(set) var programs: [ProgramEntry] = []
     @Published private(set) var cards: [CardEntry] = []
-    @Published private(set) var ereaderROM: URL?
+    @Published private(set) var ereaders: [EReaderEntry] = []
     @Published var message: String?
+
+    var ereaderROM: URL? {
+        ereaders.first?.url
+    }
 
     let root: URL
     let romsDir: URL
@@ -83,18 +113,22 @@ final class Library: ObservableObject {
         let fm = FileManager.default
 
         var foundGames: [GameEntry] = []
-        var foundEReader: URL?
+        var foundEReaders: [EReaderEntry] = []
         for url in contents(of: romsDir) where Self.romExtensions.contains(url.pathExtension.lowercased()) {
             let ext = url.pathExtension.lowercased()
-            if ext == "gba" || ext == "agb", Self.isEReaderROM(url) {
-                foundEReader = foundEReader ?? url
+            if ext == "gba" || ext == "agb", let code = Self.eReaderCode(url) {
+                foundEReaders.append(EReaderEntry(url: url, code: code))
                 continue
             }
             let system = (ext == "gba" || ext == "agb") ? "GBA" : (ext == "gb" ? "GB" : "GBC")
             foundGames.append(GameEntry(url: url, name: url.deletingPathExtension().lastPathComponent, system: system))
         }
         games = foundGames.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
-        ereaderROM = foundEReader
+        // US and European first, then Japanese; one entry per kind if a ROM was added twice
+        var seen = Set<String>()
+        ereaders = foundEReaders
+            .sorted { ($0.order, $0.url.lastPathComponent) < ($1.order, $1.url.lastPathComponent) }
+            .filter { seen.insert($0.code).inserted }
 
         programs = contents(of: programsDir)
             .filter { Self.saveExtensions.contains($0.pathExtension.lowercased()) }
@@ -177,8 +211,8 @@ final class Library: ObservableObject {
         if Self.romExtensions.contains(ext) {
             let dest = romsDir.appendingPathComponent(name)
             try transfer(url, to: dest, move: move)
-            if (ext == "gba" || ext == "agb") && Self.isEReaderROM(dest) {
-                return "\(name): e-Reader added"
+            if ext == "gba" || ext == "agb", let code = Self.eReaderCode(dest) {
+                return "\(name): \(EReaderEntry(url: dest, code: code).name) added"
             }
             return "\(name): game added"
         }
@@ -289,18 +323,20 @@ final class Library: ObservableObject {
         LaunchRequest(title: game.name, rom: game.url, save: saveURL(forROM: game.url))
     }
 
-    func launchEReader(card: URL? = nil) -> LaunchRequest? {
-        guard let rom = ereaderROM else {
+    /// Starts an e-Reader (the first one when none is given), optionally with a card in the reader.
+    func launchEReader(_ reader: EReaderEntry? = nil, card: URL? = nil) -> LaunchRequest? {
+        guard let reader = reader ?? ereaders.first else {
             return nil
         }
-        return LaunchRequest(title: "e-Reader", rom: rom, save: saveURL(forROM: rom), card: card)
+        return LaunchRequest(title: reader.name, rom: reader.url, save: saveURL(forROM: reader.url), card: card)
     }
 
-    func launch(_ program: ProgramEntry) -> LaunchRequest? {
-        guard let rom = ereaderROM else {
+    /// Starts an e-Reader with a save holding a stored program, which it then runs.
+    func launch(_ program: ProgramEntry, on reader: EReaderEntry? = nil) -> LaunchRequest? {
+        guard let reader = reader ?? ereaders.first else {
             return nil
         }
-        return LaunchRequest(title: program.title, rom: rom, save: program.url)
+        return LaunchRequest(title: program.title, rom: reader.url, save: program.url)
     }
 
     func stateURL(for request: LaunchRequest) -> URL {
@@ -322,18 +358,24 @@ final class Library: ObservableObject {
 
     // MARK: - File formats
 
-    /// e-Reader ROMs have game code PSAE (US), PSAJ (Japan) or PSAP (Europe) in the header.
-    static func isEReaderROM(_ url: URL) -> Bool {
+    /// e-Reader ROMs have game code PSAE (US), PSAP (Europe), PSAJ (Card e-Reader, Japan)
+    /// or PEAJ (Card e-Reader+, Japan) in the header.
+    static func eReaderCode(_ url: URL) -> String? {
         guard let handle = try? FileHandle(forReadingFrom: url) else {
-            return false
+            return nil
         }
         defer {
             try? handle.close()
         }
-        guard (try? handle.seek(toOffset: 0xAC)) != nil, let code = try? handle.read(upToCount: 3) else {
-            return false
+        guard (try? handle.seek(toOffset: 0xAC)) != nil, let data = try? handle.read(upToCount: 4), data.count == 4,
+              let code = String(data: data, encoding: .ascii) else {
+            return nil
         }
-        return code == Data("PSA".utf8)
+        return EReaderEntry.names[code] != nil ? code : nil
+    }
+
+    static func isEReaderROM(_ url: URL) -> Bool {
+        eReaderCode(url) != nil
     }
 
     /// e-Reader saves are 128 KB flash with a "Card-E Reader" header at 0xD000 or 0xE000.

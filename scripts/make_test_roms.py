@@ -55,6 +55,8 @@ with open(os.path.join(out, "Test Game.gba"), "wb") as f:
     f.write(gba(b"TESTGAME", b"TEST", 0x100000))
 with open(os.path.join(out, "Fake e-Reader.gba"), "wb") as f:
     f.write(gba(b"CARDE READER", b"PSAE", 0x800000))
+with open(os.path.join(out, "Fake e-Reader Plus.gba"), "wb") as f:
+    f.write(gba(b"CARDE READER", b"PEAJ", 0x800000))
 with open(os.path.join(out, "Test Program.sav"), "wb") as f:
     f.write(ereader_save())
 with open(os.path.join(out, "Test GB.gb"), "wb") as f:

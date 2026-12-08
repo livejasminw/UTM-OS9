@@ -94,7 +94,7 @@ jobs:
           sleep 20
           xcrun simctl terminate "$UDID" $BID || true
           sleep 2
-          for CASE in "Test Game" "Test GB" ereader program; do
+          for CASE in ereader program ereader-jp "Test Game" "Test GB"; do
             SAFE=$(echo "$CASE" | tr ' ' '_')
             echo "=== $CASE ===" | tee -a results/summary.txt
             SIMCTL_CHILD_DUO_AUTOPLAY="$CASE" xcrun simctl launch --console-pty --terminate-running-process "$UDID" $BID > "results/log_$SAFE.txt" 2>&1 &
